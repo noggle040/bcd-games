@@ -1,7 +1,8 @@
-// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+// Modified for native Windows pointer touch, 2026-12-20.
 
 import Combine
 import Foundation

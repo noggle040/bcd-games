@@ -120,22 +120,6 @@ jobs:
       - name: Check online recommended settings
         run: python3 tests/host/check-remote-recommendations.py --require-swift
 
-      # madeira-bcd: auto-tune (docs/AUTO-TUNE.md): off changes nothing; its hooks, rules,
-      # fixtures, engine and app side.
-      - name: Check auto-tune
-        run: python3 tests/host/check-autotune.py --require-swift
-
-      # madeira-bcd (build 657): the log scanner searches a signal only in lines that hold the needles' byte pairs (a 51 MB log of
-      # The Last of Us Part I was scanned for two minutes on a core while the next session started); every fixture both ways.
-      - name: Check the auto-tune log scanner's pair filter
-        if: ${{ inputs.extended_public_checks }}
-        run: python3 tests/host/check-autotune-scan-filter.py
-
-      # GTA V Legacy's GPU reset at the first scene frame (tester logs 574-592, the owner's build 546 start): auto-tune
-      # adds env.MADEIRA_DXMT_FAULT_INFO = 1, the one line the owner's build 547 start differed by, after that failure only.
-      - name: Check GTA V Legacy GPU reset rule
-        run: python3 tests/host/check-gta5l-gpu-reset.py
-
       # The Wine desktop's Start menu (BCDStartMenu.c, WineProcessBridge.m): an Explorer entry and a test program for each of
       # Direct3D 9, 10, 11 and 12, as shortcut files in the prefix's public Start Menu. The bytes are read back by a port
       # of Wine's own shell link loader, by an independent [MS-SHLLINK] reader and by Wine's winedump; the install writes
@@ -1597,6 +1581,23 @@ jobs:
       - name: Check BCD's controller hub
         run: python3 tests/host/check-controller-hub.py --require-swift
 
+      # Run slower unrelated auto-tune checks after the focused input/UI preflight.
+      # madeira-bcd: auto-tune (docs/AUTO-TUNE.md): off changes nothing; its hooks, rules,
+      # fixtures, engine and app side.
+      - name: Check auto-tune
+        run: python3 tests/host/check-autotune.py --require-swift
+
+      # madeira-bcd (build 657): the log scanner searches a signal only in lines that hold the needles' byte pairs (a 51 MB log of
+      # The Last of Us Part I was scanned for two minutes on a core while the next session started); every fixture both ways.
+      - name: Check the auto-tune log scanner's pair filter
+        if: ${{ inputs.extended_public_checks }}
+        run: python3 tests/host/check-autotune-scan-filter.py
+
+      # GTA V Legacy's GPU reset at the first scene frame (tester logs 574-592, the owner's build 546 start): auto-tune
+      # adds env.MADEIRA_DXMT_FAULT_INFO = 1, the one line the owner's build 547 start differed by, after that failure only.
+      - name: Check GTA V Legacy GPU reset rule
+        run: python3 tests/host/check-gta5l-gpu-reset.py
+
       # --- UNVERIFIED: exact configure invocation for the wine fork's
       # iOS/arm64 cross target isn't documented anywhere in the repo.
       # This is a best guess and will likely need correcting once we see
@@ -2953,7 +2954,7 @@ jobs:
             -- -k 0 > "$GITHUB_WORKSPACE/fex-build.log" 2>&1
 
       - name: Verify FEX iOS archives
-        if: always()
+        if: ${{ always() && (steps.fexcache.outcome == 'success' || steps.fexcache.outcome == 'failure') }}
         # LLVM still builds (and caches) in a run where FEX failed; the
         # linked-archives check fails the job before archiving.
         continue-on-error: true
@@ -3101,7 +3102,7 @@ jobs:
             > "$GITHUB_WORKSPACE/llvm-ios-build.log" 2>&1
 
       - name: Verify LLVM iOS build
-        if: always()
+        if: ${{ always() && (steps.llvmcache.outcome == 'success' || steps.llvmcache.outcome == 'failure') }}
         shell: bash
         run: |
           set +e

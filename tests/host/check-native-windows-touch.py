@@ -5,6 +5,19 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[2]
 read = lambda p: (root / p).read_text()
+# BCD's original licence block must remain the first three lines. Preserve
+# each fork's dated modification notice after the original licence/credits.
+bcd_licence = (
+    "// SPDX-License-Identifier: GPL-3.0-only\n"
+    "// Copyright 2026 thebcd69 (BCD)\n"
+    "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n"
+)
+for name in (
+    "BCDGestureHelp.swift", "BCDMenuMore.swift", "BCDSessionFeel.swift",
+    "BCDSessionFeelLive.swift", "BCDSessionLive.swift", "BCDSettingsLive.swift",
+    "BCDSettingsSections.swift",
+):
+    assert read("app/Madeira/" + name).startswith(bcd_licence), f"{name}: original license header moved"
 swift = read("app/Madeira/ContentView.swift")
 bridge = read("app/Madeira/Winios/Winios.m")
 driver = read("build/win32u-unix/driver_ios.c")

@@ -1,4 +1,3 @@
-// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
@@ -9,6 +8,8 @@
 // Portions copyright 2026 SeeTheBridges: the UIKit folder picker of Settings › Storage › External drives (BCDFolderPicker and
 // chooseExternalFolder), from https://github.com/SeeTheBridges/bcd-games commit d20e8e28 (GPL-3.0); modified for BCD in November 2026.
 // See THIRD-PARTY-NOTICES.md.
+
+// Modified for native Windows pointer touch, 2026-12-20.
 
 import SwiftUI
 import UIKit

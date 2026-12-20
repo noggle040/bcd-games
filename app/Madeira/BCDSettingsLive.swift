@@ -1,10 +1,11 @@
-// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 // Portions copyright 2026 sky9662: touch acceleration from bcd-games #72, GPL-3.0-only, adapted by BCD on 2026-12-02.
 
 // Modified by BCD on 2026-12-03 for the selected interface appearance.
+
+// Modified for native Windows pointer touch, 2026-12-20.
 
 import SwiftUI
 import UIKit

@@ -1,4 +1,3 @@
-/* Modified for the experimental native Windows pointer-touch fork, 2026-12-20. */
 // Portions copyright 2026 Paulo Eduardo Correa (pauloec): the native iPhone Duo interface (Liquid Glass, system tabs, controller navigation, Windows desktop on Home), from thebcd69/bcd-games pull request #43; GPL-3.0-only, modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 /* Portions copyright 2026 alantangok, 125hz and Jelly-RayTian: code taken from https://github.com/willfaust/Madeira (pull requests #243 and #400; commits abca30a and 9806664)
  * under GPL-3.0-or-later and modified for BCD in October and November 2026. See THIRD-PARTY-NOTICES.md. */
@@ -20,6 +19,8 @@
  * lands incrementally. Real games will need pProcessEvents to actually
  * drain UIKit events into Wine's queue.
  */
+
+/* Modified for the experimental native Windows pointer-touch fork, 2026-12-20. */
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
