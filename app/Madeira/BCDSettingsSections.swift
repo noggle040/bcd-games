@@ -1,3 +1,4 @@
+// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
@@ -483,11 +484,12 @@ struct BCDGraphicsSettings<Backend: BCDGraphicsBackend>: View {
 // MARK: - Controls
 
 enum BCDPointerMode: String, CaseIterable {
-    case absolute, touch, relative
+    case absolute, touch, relative, nativeTouch
     var title: String {
         switch self {
         case .absolute: return "Trackpad"
-        case .touch: return "Touch"
+        case .touch: return "Touch (mouse)"
+        case .nativeTouch: return "Native Windows touch (experimental)"
         case .relative: return "Mouse-look"
         }
     }
@@ -746,6 +748,7 @@ struct BCDControlsSettings<Backend: BCDControlsBackend>: View {
         switch backend.pointer {
         case .absolute: return "Trackpad: drag to move the pointer, tap to click, hold then drag to drag, two fingers to scroll or right-click."
         case .touch: return "Touch: the pointer jumps to your finger and a tap clicks there; hold, then move, to drag."
+        case .nativeTouch: return "Native Windows touch: sends individual Windows pointer contacts to touch-aware apps instead of interpreting gestures as mouse input. Experimental; older touch APIs may not work."
         case .relative: return "Mouse-look: dragging turns the camera; click with on-screen buttons."
         }
     }

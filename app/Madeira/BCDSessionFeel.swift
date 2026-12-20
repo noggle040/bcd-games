@@ -1,3 +1,4 @@
+// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
@@ -232,7 +233,7 @@ struct BCDSessionFeel: Codable, Equatable {
 
     var isEmpty: Bool { self == BCDSessionFeel() }
 
-    static let pointerModes = ["absolute", "touch", "relative"]
+    static let pointerModes = ["absolute", "touch", "relative", "nativeTouch"]
     static let speedRange = 0.1...8.0
 
     /// The same values with everything out of range or unknown dropped (a hand-edited file, a newer build's word).

@@ -21,6 +21,7 @@
  * calls winios_drv_register() at first user_driver lazy-load, replacing
  * the current null_user_driver registration on iOS.
  */
+/* Modified for the experimental native Windows pointer-touch fork, 2026-12-20. */
 #ifndef WINIOS_DRV_H
 #define WINIOS_DRV_H
 
@@ -41,6 +42,11 @@ void winios_drv_register(void);
 void winios_post_touch_down(int x, int y);
 void winios_post_touch_move(int x, int y);
 void winios_post_touch_up(int x, int y);
+
+/* Native Windows touchscreen, independent of mouse emulation.
+ * id=2..11, phase=0 down, 1 move, 2 up, 3 cancelled.
+ * Returns 0 if a down cannot be admitted; accepted downs reserve an up. */
+int winios_post_native_touch(unsigned int id, unsigned int phase, int x, int y);
 
 /* Key press bridge (VK codes: RETURN=0x0D SPACE=0x20 ESCAPE=0x1B).
  * down=1 press, down=0 release. */

@@ -1,3 +1,4 @@
+/* Modified for the experimental native Windows pointer-touch fork, 2026-12-20. */
 /* Portions copyright 2026 alantangok: code taken from https://github.com/willfaust/Madeira (pull request #510)
  * under LGPL-2.1-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md. */
 /*
@@ -2617,8 +2618,8 @@ static void queue_pointer_message( struct pointer *pointer, int repeated )
     int x, y;
 
     get_virtual_screen_rect( desktop, &top_rect, 0 );
-    x = LOWORD(input->hw.lparam) * (top_rect.right - top_rect.left) / 65535;
-    y = HIWORD(input->hw.lparam) * (top_rect.bottom - top_rect.top) / 65535;
+    x = top_rect.left + (unsigned long long)LOWORD(input->hw.lparam) * (top_rect.right - top_rect.left) / 65535;
+    y = top_rect.top + (long long)HIWORD(input->hw.lparam) * (top_rect.bottom - top_rect.top) / 65535;
 
     if (pointer->primary) wparam |= POINTER_MESSAGE_FLAG_PRIMARY << 16;
 
@@ -2666,15 +2667,16 @@ static void queue_pointer_message( struct pointer *pointer, int repeated )
     }
 }
 
-static struct pointer *find_pointer_from_id( struct desktop *desktop, unsigned int id )
+static struct pointer *find_pointer_from_id( struct desktop *desktop, unsigned int id, int create )
 {
     struct pointer *pointer;
 
     LIST_FOR_EACH_ENTRY( pointer, &desktop->pointers, struct pointer, entry )
         if (LOWORD(pointer->input.hw.wparam) == id) return pointer;
 
-    pointer = mem_alloc( sizeof(struct pointer) );
+    if (!create || !(pointer = mem_alloc( sizeof(struct pointer) ))) return NULL;
     pointer->timeout = NULL;
+    pointer->win = 0;
     pointer->desktop = desktop;
     pointer->primary = list_empty( &desktop->pointers );
     list_add_tail( &desktop->pointers, &pointer->entry );
@@ -2716,10 +2718,21 @@ static void queue_custom_hardware_message( struct desktop *desktop, user_handle_
 
     if (input->hw.msg == WM_POINTERDOWN || input->hw.msg == WM_POINTERUP || input->hw.msg == WM_POINTERUPDATE)
     {
-        pointer = find_pointer_from_id( desktop, LOWORD(input->hw.wparam) );
+        /* Native iOS contacts arrive with no explicit HWND. Hit-test the
+         * initial contact, then keep that target through drag, up or cancel. */
+        pointer = find_pointer_from_id( desktop, LOWORD(input->hw.wparam), input->hw.msg == WM_POINTERDOWN );
+        if (!pointer) return;  /* ignore an unmatched update or release */
         if (pointer->timeout) remove_timeout_user( pointer->timeout );
+        if (input->hw.msg == WM_POINTERDOWN)
+        {
+            struct rectangle rect;
+            int x, y;
+            get_virtual_screen_rect( desktop, &rect, 0 );
+            x = rect.left + (unsigned long long)LOWORD(input->hw.lparam) * (rect.right - rect.left) / 65535;
+            y = rect.top + (long long)HIWORD(input->hw.lparam) * (rect.bottom - rect.top) / 65535;
+            pointer->win = win ? win : shallow_window_from_point( desktop, x, y );
+        }
         pointer->input = *input;
-        pointer->win = win;
 
         queue_pointer_message( pointer, 0 );
         return;

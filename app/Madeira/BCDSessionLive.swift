@@ -1,3 +1,4 @@
+// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
@@ -627,7 +628,7 @@ struct BCDSessionLiveLayer: View {
         if let gyro = BCDGyroMenu.section(for: model.activeEntry) { out.append(gyro) }   // madeira-bcd (2026-10-25, round 603): gyro aim
         out += BCDInputMenuLive.sections(model.activeEntry)   // madeira-bcd (2026-10-25, round 604): turbo and macros and the other input features
 
-        let pointer = input.touchMode ? "touch" : (input.relative ? "relative" : "absolute")
+        let pointer = input.nativeTouchMode ? "nativeTouch" : input.touchMode ? "touch" : (input.relative ? "relative" : "absolute")
         let speed = input.relative ? input.sensRel : input.sensAbs
         var pointerRows: [BCDMenuRow] = [
             BCDMenuRow(id: "pointer", title: "A finger on the game", detail: BCDLiveMenuWords.pointer(pointer),
@@ -796,8 +797,7 @@ struct BCDSessionLiveLayer: View {
             padMode = value
             BCDLivePadMode.set(value, for: entry)
         case "pointer":
-            input.touchMode = value == "touch"
-            input.relative = value == "relative"
+            input.mode = value == "nativeTouch" ? .nativeTouch : value == "touch" ? .touch : value == "relative" ? .relative : .absolute
             fputs("[frontend-pointer] mode=\(value)\n", stderr)
         case "rel.cursor":
             input.relativeCursor = InputSettings.RelativeCursorMode(rawValue: value) ?? .off
@@ -1057,7 +1057,7 @@ struct BCDSessionLiveLayer: View {
 /// The menu's words for the engine's choices.
 enum BCDLiveMenuWords {
     static let pointers = [BCDChoice(id: "absolute", title: "Trackpad"), BCDChoice(id: "touch", title: "Tap to click"),
-                           BCDChoice(id: "relative", title: "Mouse-look")]
+                           BCDChoice(id: "relative", title: "Mouse-look"), BCDChoice(id: "nativeTouch", title: "Native Windows touch (experimental)")]
     static let gpuSyncs = [BCDChoice(id: "1", title: "F1"), BCDChoice(id: "6", title: "F6"), BCDChoice(id: "5", title: "F5"),
                            BCDChoice(id: "0", title: "F0")]
 
@@ -1093,6 +1093,7 @@ enum BCDLiveMenuWords {
         switch mode {
         // Round 630 (agent T1 S3; Iron Nest 520SKP: "can't move mouse" under Tap to click): a game that turns its view with the mouse needs
         // mouse deltas, which only Mouse-look gives. Text only.
+        case "nativeTouch": return "Independent Windows touch contacts. Games must support Windows pointer touch; use Tap to click for mouse-only titles. Experimental."
         case "touch": return "The pointer jumps to your finger and a tap clicks there. Hold, then move, to drag; two fingers right-click or scroll. A game that looks around or aims with the mouse needs Mouse-look."
         case "relative": return "Dragging moves the mouse, for looking around. A tap clicks."
         default: return "Drag to move the pointer, as on a trackpad. A tap clicks. A game that looks around or aims with the mouse needs Mouse-look."
@@ -1384,7 +1385,7 @@ struct BCDDeskSessionMenu: View {
                 ]),
             ]
         case .controls:
-            let pointer: String = input.mode == .touch ? "touch" : input.mode == .relative ? "relative" : "absolute"
+            let pointer: String = input.nativeTouchMode ? "nativeTouch" : input.mode == .touch ? "touch" : input.mode == .relative ? "relative" : "absolute"
             return [
                 // BCD's touch section (BCDTouchMenuSectionLive): on or off, layout, opacity, the editor.
                 BCDMenuSection(id: "touch", rows: [
@@ -1479,7 +1480,7 @@ struct BCDDeskSessionMenu: View {
             fit = next
             DisplayFit.current = next
         case "pointer":
-            input.mode = value == "touch" ? .touch : value == "relative" ? .relative : .absolute
+            input.mode = value == "nativeTouch" ? .nativeTouch : value == "touch" ? .touch : value == "relative" ? .relative : .absolute
         case "rel.cursor":
             input.relativeCursor = InputSettings.RelativeCursorMode(rawValue: value) ?? .off
         case "gpu.sync":

@@ -1,3 +1,4 @@
+/* Modified for the experimental native Windows pointer-touch fork, 2026-12-20. */
 /* Modified by BCD on 2026-12-16 for the Wine 12 iOS port. */
 /* Portions copyright 2026 alantangok, 125hz and intraducine: code taken from https://github.com/willfaust/Madeira (commit abca30a; pull requests #353 and #462)
  * under LGPL-2.1-or-later and modified for BCD in October and November 2026. See THIRD-PARTY-NOTICES.md. */
@@ -173,6 +174,48 @@ void winios_drv_post_mouse(int x, int y, unsigned int flags, unsigned int mouse_
     }
     /* The server has already moved (and clipped) its cursor for a MOVE. */
     if ((flags & MOUSEEVENTF_MOVE) && winios_direct_cursor_on()) winios_report_cursor_pos();
+}
+
+/* iOS digitizer -> Wine's own INPUT_HARDWARE / WM_POINTER path.
+ * This is not SendInput(INPUT_MOUSE), nor a fabricated PostMessage. The
+ * wineserver constructs PT_TOUCH pointer state and performs promotion itself. */
+#include "../../app/Madeira/Winios/BCDNativetouchQueue.h"
+void winios_drv_post_native_touch(unsigned int id, unsigned int phase, int x, int y)
+{
+    INPUT input = {0};
+    RECT screen = get_virtual_screen_rect( 0, MDT_DEFAULT );
+    unsigned int flags = 0;
+    unsigned int nx = bcd_touch_normalize( x, screen.right - screen.left );
+    unsigned int ny = bcd_touch_normalize( y, screen.bottom - screen.top );
+
+    if (id < BCD_TOUCH_FIRST_ID || id >= BCD_TOUCH_FIRST_ID + BCD_TOUCH_CONTACTS || phase > BCD_TOUCH_CANCEL) return;
+    input.type = INPUT_HARDWARE;
+    switch (phase)
+    {
+    case BCD_TOUCH_DOWN:
+        input.hi.uMsg = WM_POINTERDOWN;
+        flags = POINTER_MESSAGE_FLAG_NEW | POINTER_MESSAGE_FLAG_INRANGE | POINTER_MESSAGE_FLAG_INCONTACT |
+                POINTER_MESSAGE_FLAG_FIRSTBUTTON | POINTER_MESSAGE_FLAG_CONFIDENCE;
+        ios_foreground_if_none( "a native touch contact" );
+        break;
+    case BCD_TOUCH_MOVE:
+        input.hi.uMsg = WM_POINTERUPDATE;
+        flags = POINTER_MESSAGE_FLAG_INRANGE | POINTER_MESSAGE_FLAG_INCONTACT |
+                POINTER_MESSAGE_FLAG_FIRSTBUTTON | POINTER_MESSAGE_FLAG_CONFIDENCE;
+        break;
+    case BCD_TOUCH_UP:
+        input.hi.uMsg = WM_POINTERUP;
+        flags = POINTER_MESSAGE_FLAG_CONFIDENCE;
+        break;
+    default:
+        input.hi.uMsg = WM_POINTERUP;
+        flags = POINTER_MESSAGE_FLAG_CANCELED;
+        break;
+    }
+    input.hi.wParamL = id;
+    input.hi.wParamH = flags;
+    NTSTATUS status = server_send_hardware_message( NULL, 0, &input, MAKELONG(nx, ny) );
+    if (status) dprintf(2, "[native-touch] id=%u phase=%u status=0x%x\n", id, phase, (unsigned)status);
 }
 
 /* The dedicated navigation keys (arrows, Insert/Delete, Home/End, Page

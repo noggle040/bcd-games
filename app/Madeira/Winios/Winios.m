@@ -1,3 +1,4 @@
+/* Modified for the experimental native Windows pointer-touch fork, 2026-12-20. */
 // Portions copyright 2026 Paulo Eduardo Correa (pauloec): the native iPhone Duo interface (Liquid Glass, system tabs, controller navigation, Windows desktop on Home), from thebcd69/bcd-games pull request #43; GPL-3.0-only, modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 /* Portions copyright 2026 alantangok, 125hz and Jelly-RayTian: code taken from https://github.com/willfaust/Madeira (pull requests #243 and #400; commits abca30a and 9806664)
  * under GPL-3.0-or-later and modified for BCD in October and November 2026. See THIRD-PARTY-NOTICES.md. */
@@ -977,6 +978,11 @@ void winios_pWindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
 #define MOUSEEVENTF_ABSOLUTE    0x8000
 
 extern void winios_drv_post_mouse(int x, int y, unsigned int flags, unsigned int mouse_data, void *hwnd);
+extern void winios_drv_post_native_touch(unsigned int id, unsigned int phase, int x, int y);
+#include "BCDNativetouchQueue.h"
+static struct bcd_touch_queue g_native_touch_queue;
+static pthread_mutex_t g_native_touch_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_native_touch_drain_lock = PTHREAD_MUTEX_INITIALIZER;
 extern void winios_drv_post_key(unsigned short vk, unsigned int flags);
 extern void winios_drv_post_text(unsigned int scalar, unsigned short vk, int shift);
 extern void winios_dump_window_tree(void);
@@ -1087,6 +1093,33 @@ static void winios_q_push_ev(unsigned int type, int x, int y, unsigned int flags
 
 static void winios_game_cursor_touch(int x, int y);   /* cursor section, below */
 
+/* Separate queue: native contacts never turn into INPUT_MOUSE here.
+ * Map exactly like the existing absolute pointer, including windowed games. */
+int winios_post_native_touch(unsigned int id, unsigned int phase, int x, int y)
+{
+    (void)winios_pointer_map_apply(&x, &y);
+    pthread_mutex_lock(&g_native_touch_lock);
+    int accepted = bcd_touch_push(&g_native_touch_queue, id, phase, x, y);
+    pthread_mutex_unlock(&g_native_touch_lock);
+    return accepted;
+}
+static BOOL winios_drain_native_touch(void)
+{
+    BOOL drained = FALSE;
+    if (pthread_mutex_trylock(&g_native_touch_drain_lock)) return FALSE;
+    for (unsigned n = 0; n < BCD_TOUCH_CAPACITY; ++n) {
+        struct bcd_touch_event ev;
+        pthread_mutex_lock(&g_native_touch_lock);
+        int available = bcd_touch_pop(&g_native_touch_queue, &ev);
+        pthread_mutex_unlock(&g_native_touch_lock);
+        if (!available) break;
+        winios_drv_post_native_touch(ev.id, ev.phase, ev.x, ev.y);
+        drained = TRUE;
+    }
+    pthread_mutex_unlock(&g_native_touch_drain_lock);
+    return drained;
+}
+
 /* Public C entry points for Swift / UIKit gesture handlers.
  * Coordinates are in iOS view-local pixels; we scale to a fixed
  * 1024×768 logical surface inside winios_pProcessEvents to match
@@ -1139,7 +1172,7 @@ void winios_post_key(int vk, int down) {
 
 /* The input queue, drained on a Wine thread: mouse and key events in order, pasted text at its own pace (see the text branch). */
 static BOOL winios_drain_input(void) {
-    BOOL drained = FALSE;
+    BOOL drained = winios_drain_native_touch();
     for (;;) {
         winios_input_event_t e;
         int text_owner = 0;

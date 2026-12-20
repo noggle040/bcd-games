@@ -1,3 +1,4 @@
+// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
@@ -451,6 +452,7 @@ private enum BCDLiveKey {
         switch input.mode {
         case .absolute: return .absolute
         case .touch: return .touch
+        case .nativeTouch: return .nativeTouch
         case .relative: return .relative
         }
     }
@@ -459,6 +461,7 @@ private enum BCDLiveKey {
         switch mode {
         case .absolute: input.mode = .absolute
         case .touch: input.mode = .touch
+        case .nativeTouch: input.mode = .nativeTouch
         case .relative: input.mode = .relative
         }
         LogStore.shared.log("[bcd-settings] pointer=\(mode.rawValue)")

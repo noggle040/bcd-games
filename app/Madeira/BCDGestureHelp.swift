@@ -1,3 +1,4 @@
+// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
@@ -44,6 +45,11 @@ enum BCDGestureHelp {
 
     static func finger(pointer: String, desktop: Bool) -> BCDGestureHelpSection {
         switch pointer {
+        case "nativeTouch":
+            return BCDGestureHelpSection(title: "A finger on the game: Native Windows touch", lines: [
+                "Each finger sends its own Windows pointer contact; tap, move and lift are delivered separately.",
+                "Aim gestures and mouse-based touch gestures are bypassed. Older apps may still need Tap to click.",
+            ])
         case "touch":
             return BCDGestureHelpSection(title: "A finger on the game: Tap to click", lines: [
                 "One tap: left click where the finger is.",

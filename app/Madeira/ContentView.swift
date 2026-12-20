@@ -1,3 +1,4 @@
+// Modified for the experimental native Windows pointer-touch fork, 2026-12-20.
 // Modified by BCD 2026-12-16 and 2026-12-17 for the isolated Wine engine trial and HTML package checks.
 // Portions copyright 2026 sky9662: touch acceleration from bcd-games #72, GPL-3.0-only, adapted by BCD on 2026-12-02.
 // Portions copyright 2026 sky9662: the touch-control editor's group selection, guides and group pinch, from thebcd69/bcd-games
@@ -256,11 +257,16 @@ final class MetalBackedView: UIView {
         // carry indirect-pointer motion (HardwareInput.swift). No-op with
         // MADEIRA_HWINPUT=0.
         PointerFallback.install(on: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(nativeTouchInterrupted),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
     }
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        isMultipleTouchEnabled = true
         GamepadEventClaim.install(on: self)
         PointerFallback.install(on: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(nativeTouchInterrupted),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
     }
 
     // Visibility-stall postmortem (2026-07-03): the intermittent "presents
@@ -435,7 +441,7 @@ final class MetalBackedView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard let w = window else { return }   // detach: leave the host be
+        guard let w = window else { nativeTouchInterrupted(); return }   // detach: release any native contacts
         MetalBackedView.keyboardTarget = self  // keyboard button targets the live view
         // SwiftUI ancestors attach gesture recognizers that can delay or
         // cancel raw touch delivery (double-tap timing is exactly what
@@ -808,9 +814,83 @@ final class MetalBackedView: UIView {
         return rest.isEmpty ? nil : rest
     }
 
+    // A native gesture owns its fingers until lift, even if the setting changes.
+    // Real fingers only: hardware mice and the Pencil keep their existing paths.
+    private struct NativeContact {
+        var id: UInt32
+        var x: Int32
+        var y: Int32
+    }
+    private var nativeContacts: [ObjectIdentifier: NativeContact] = [:]
+    private var nativeOwned: Set<ObjectIdentifier> = []
+
+    @objc private func nativeTouchInterrupted() {
+        for contact in nativeContacts.values {
+            _ = winios_post_native_touch(contact.id, 3, contact.x, contact.y)
+        }
+        nativeContacts.removeAll()
+        // Retain ownership until UIKit delivers the cancel/lift, so it cannot
+        // turn into an unrelated legacy mouse click.
+    }
+
+    private func routeNativeTouch(_ touches: Set<UITouch>, _ event: UIEvent?, _ phase: UITouch.Phase) -> Bool {
+        let fingers = touches.filter { $0.type == .direct }
+        guard !fingers.isEmpty else { return false }
+        if phase == .began {
+            let current = (event?.touches(for: self) ?? touches).filter {
+                $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled
+            }
+            if current.count == fingers.count && nativeContacts.isEmpty { nativeOwned.removeAll() }
+            if nativeOwned.isEmpty {
+                guard InputSettings.shared.nativeTouchMode, !padGesture, !onTV,
+                      UIApplication.shared.applicationState == .active,
+                      current.count == fingers.count, !padBegins(touches, event) else { return false }
+            }
+            for finger in fingers {
+                let key = ObjectIdentifier(finger)
+                nativeOwned.insert(key)
+                guard nativeContacts[key] == nil else { continue }
+                let used = Set(nativeContacts.values.map { $0.id })
+                guard let id = (UInt32(2)...UInt32(11)).first(where: { !used.contains($0) }) else { continue }
+                let (x, y) = mapTouch(finger)
+                if winios_post_native_touch(id, 0, x, y) != 0 {
+                    nativeContacts[key] = NativeContact(id: id, x: x, y: y)
+                }
+            }
+        } else {
+            guard fingers.contains(where: { nativeOwned.contains(ObjectIdentifier($0)) }) else { return false }
+            for finger in fingers {
+                let key = ObjectIdentifier(finger)
+                guard nativeOwned.contains(key) else { continue }
+                if var contact = nativeContacts[key] {
+                    let (x, y) = mapTouch(finger)
+                    let nativePhase: UInt32 = phase == .cancelled ? 3 : phase == .ended ? 2 : 1
+                    _ = winios_post_native_touch(contact.id, nativePhase, x, y)
+                    contact.x = x; contact.y = y
+                    if phase == .moved { nativeContacts[key] = contact }
+                    else { nativeContacts.removeValue(forKey: key) }
+                }
+                if phase == .ended || phase == .cancelled { nativeOwned.remove(key) }
+            }
+        }
+        // UIKit normally separates indirect pointer events; preserve them if mixed.
+        let other = touches.subtracting(fingers)
+        if !other.isEmpty {
+            switch phase {
+            case .began: _ = HardwareInput.shared.interceptTouches(other, event, .began)
+            case .moved: _ = HardwareInput.shared.interceptTouches(other, event, .moved)
+            case .ended: _ = HardwareInput.shared.interceptTouches(other, event, .ended)
+            case .cancelled: _ = HardwareInput.shared.interceptTouches(other, event, .cancelled)
+            default: break
+            }
+        }
+        return true
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         Self.touchesSinceLaunch += touches.count   // madeira-bcd (round 625): the no-input hint stays away once the player has touched the game
         BCDTouchFeelModel.shared.gameTouched()   // madeira-bcd (round 604): a touch brings back touch controls that auto-hid (before the pad overlay's filter below drops it); nothing with auto-hide off
+        if routeNativeTouch(touches, event, .began) { return }
         guard let touches = BCDTouchExtras.filter(self, touches, .began) else { return }   // madeira-bcd (round 604): aim mode, touch gestures, the Pencil; one static flag when off
         if HardwareInput.shared.interceptTouches(touches, event, .began) { return }
         if !padGesture && padBegins(touches, event) { padGesture = true }   // madeira-bcd (2026-11-20): iPhone Duo's touchpad below the fold
@@ -868,6 +948,7 @@ final class MetalBackedView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if routeNativeTouch(touches, event, .moved) { return }
         guard let touches = BCDTouchExtras.filter(self, touches, .moved) else { return }   // madeira-bcd (round 604)
         if HardwareInput.shared.interceptTouches(touches, event, .moved) { return }
         let pad = padGesture   // madeira-bcd (2026-11-20): iPhone Duo's touchpad below the fold
@@ -972,6 +1053,7 @@ final class MetalBackedView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if routeNativeTouch(touches, event, .ended) { return }
         guard let touches = BCDTouchExtras.filter(self, touches, .ended) else { return }   // madeira-bcd (round 604)
         if HardwareInput.shared.interceptTouches(touches, event, .ended) { return }
         let pad = padGesture   // madeira-bcd (2026-11-20): iPhone Duo's touchpad below the fold, until its last finger lifts
@@ -1021,6 +1103,7 @@ final class MetalBackedView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if routeNativeTouch(touches, event, .cancelled) { return }
         guard let touches = BCDTouchExtras.filter(self, touches, .cancelled) else { return }   // madeira-bcd (round 604)
         if HardwareInput.shared.interceptTouches(touches, event, .cancelled) { return }
         let pad = padGesture   // madeira-bcd (2026-11-20): iPhone Duo's touchpad below the fold; a cancel ends the gesture
@@ -1136,10 +1219,10 @@ final class InputSettings: ObservableObject {
     /// mapped onto upstream's flags: absolute (the finger is the pointer),
     /// touch (upstream's touch pointer mode: tap to click, hold to drag) and
     /// relative (mouse-look).
-    enum PointerMode: Int, CaseIterable { case absolute, touch, relative }
+    enum PointerMode: Int, CaseIterable { case absolute, touch, relative, nativeTouch }
     var mode: PointerMode {
-        get { touchMode ? .touch : (relative ? .relative : .absolute) }
-        set { touchMode = newValue == .touch; relative = newValue == .relative }
+        get { nativeTouchMode ? .nativeTouch : (touchMode ? .touch : (relative ? .relative : .absolute)) }
+        set { nativeTouchMode = newValue == .nativeTouch; touchMode = newValue == .touch; relative = newValue == .relative }
     }
     @Published var sensAbs:  Double = 2.0  { didSet { save() } }
     @Published var sensRel:  Double = 2.0  { didSet { save() } }
@@ -1150,6 +1233,7 @@ final class InputSettings: ObservableObject {
     /// the finger is, hold or move to drag. Checked before `relative`; the
     /// library's pointer picker keeps the two mutually exclusive.
     @Published var touchMode = false { didSet { save() } }
+    @Published var nativeTouchMode = false { didSet { save() } }
     /// ml649: heavy diagnostics. Default OFF so the shipped default is the fast
     /// path; flip it on only when a run needs to be explainable.
     @Published var diagnostics = false { didSet { madeira_set_diag_enabled(diagnostics ? 1 : 0); save() } }
@@ -1193,6 +1277,7 @@ final class InputSettings: ObservableObject {
             accelTrackpad = j["accelTrackpad"] as? Bool ?? false
             accelLook = j["accelLook"] as? Bool ?? false
             touchMode = j["touchMode"] as? Bool ?? false
+            nativeTouchMode = j["nativeTouchMode"] as? Bool ?? false
             diagnostics = j["diagnostics"] as? Bool ?? false
             sensMouse = j["sensMouse"] as? Double ?? 1.0
             ignoreTouchesWithMouse = j["ignoreTouchesWithMouse"] as? Bool ?? true
@@ -1212,7 +1297,7 @@ final class InputSettings: ObservableObject {
                                 "padRightStickMouse": padRightStickMouse,
                                 "relativeCursor": relativeCursor.rawValue,
                                 "disableLookScroll": disableLookScroll,
-                                "touchMode": touchMode]
+                                "touchMode": touchMode, "nativeTouchMode": nativeTouchMode]
         guard let d = try? JSONSerialization.data(withJSONObject: j) else { return }
         try? d.write(to: Self.url, options: .atomic)
     }
