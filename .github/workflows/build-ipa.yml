@@ -2,7 +2,7 @@
 # under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 # Portions copyright 2026 Russell Barton: code taken from https://github.com/thebcd69/bcd-games (pull request #46 by rbarton124)
 # under GPL-3.0-or-later with the Madeira Converter Exception and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
-name: Build Madeira IPA (unsigned)
+name: Build BCD Native Touch IPA (unsigned)
 
 on:
   workflow_dispatch:
@@ -20,20 +20,21 @@ concurrency:
 
 jobs:
   build:
-    # madeira-bcd: runs only in the owner's repository; a fork's run is skipped.
-    if: github.repository == 'thebcd69/madeira-bcd'
-    runs-on: macos-15
-    # contents: write only so the token can see DRAFT releases, which is where
-    # the Metal Shader Converter installer is kept (drafts are not public).
-    # Nothing in this job creates, edits or pushes anything.
+    # Native-touch fork: only the explicitly selected feature branch may build.
+    if: github.repository == 'noggle040/bcd-games' && github.ref == 'refs/heads/native-windows-touch'
+    runs-on: xcode-27
     permissions:
-      contents: write
+      contents: read
       actions: read
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
+
+      - name: Check native Windows touch queue and bridge
+        run: python3 tests/host/check-native-windows-touch.py
 
       # ContentView.swift uses glassEffect(.regular, in:), which needs the
       # iOS 26 SDK. The runner defaults to Xcode 16.4 (iOS 18.5), so pick the
@@ -72,6 +73,17 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-path
           xcrun --sdk iphoneos --show-sdk-version
           clang --version
+
+      - name: Require the iOS 27 SDK
+        shell: bash
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $sdk"
+          if [ "${sdk%%.*}" -lt 27 ]; then
+            echo "::error::This fork requires Xcode with the iOS 27 SDK."
+            exit 1
+          fi
+          df -h .
 
       - name: Check generated settings catalog
         run: python3 tests/host/check-config-catalog.py
@@ -2400,6 +2412,14 @@ jobs:
             fi
           fi
           ls toolchains/
+
+      - name: Compile the Windows native-touch diagnostic
+        shell: bash
+        run: |
+          MINGW=toolchains/llvm-mingw-20260421-ucrt-macos-universal
+          mkdir -p build-out/native-touch
+          "$MINGW/bin/x86_64-w64-mingw32-clang" -std=c11 -Wall -Wextra -Werror \
+            tests/host/native_touch_probe_win32.c -o build-out/native-touch/NativeTouchProbe.exe -luser32
 
       - name: Save llvm-mingw
         if: env.MINGW_OK == '1' && steps.mingwcache.outputs.cache-hit != 'true'
@@ -5985,38 +6005,30 @@ jobs:
       - name: Verify the experimental and stock MMDevAPI hashes in the IPA
         run: python3 tools/build-spatial-audio.py --ipa build-out/BCD-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa
 
-      # Over-the-air install: sign with the owner's certificate (kept in the
-      # owner's PRIVATE bucket, never in the repository) and put the signed BCD IPA
-      # and its installation pages (7-day pre-signed links) in the same bucket.
-      # A signing/upload failure is caught by the private-bucket gate below.
-      - name: Sign for OTA install (private bucket)
-        id: ota
-        continue-on-error: true
-        env:
-          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
-          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
-          B2_S3_ENDPOINT: ${{ secrets.B2_S3_ENDPOINT }}
-          B2_SIGN_BUCKET: ${{ secrets.B2_SIGN_BUCKET }}
-          SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
-          OTA_MAIL_USER: ${{ secrets.OTA_MAIL_USER }}
-          OTA_MAIL_APP_PASSWORD: ${{ secrets.OTA_MAIL_APP_PASSWORD }}
-          OTA_MAIL_TO: ${{ secrets.OTA_MAIL_TO }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-        run: bash tools/sign-and-publish-ota.sh build-out/BCD-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa ${{ steps.bn.outputs.n }}
-
-      # Owner's decision (2026-10-02): no IPA artifact on GitHub at all. The
-      # repository and its Actions are public, so an artifact is downloadable by
-      # anyone; the only copy of a build is the signed IPA in the owner's
-      # private R2 bucket (the OTA step above). If that step did not succeed,
-      # the build fails here instead of keeping the IPA somewhere public.
-      - name: Check the IPA reached the private bucket
-        if: steps.ota.outcome != 'success'
+      # This fork does not access the upstream signing certificate, cloud
+      # buckets, or mail service. Keep an ad-hoc-signed sideloading artifact
+      # for the tester, with short retention; do not create a GitHub release.
+      - name: Prepare native-touch test archive
+        shell: bash
         run: |
-          echo "::error::OTA signing/upload did not succeed: this build's IPA was not kept anywhere (no GitHub artifact by design)"
-          exit 1
+          set -euo pipefail
+          mkdir -p build-out/native-touch
+          ipa="build-out/BCD-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa"
+          target="build-out/native-touch/BCD-NativeTouch-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa"
+          mv "$ipa" "$target"
+          unzip -tq "$target"
+          cp docs/local-build/NATIVE-WINDOWS-TOUCH.md build-out/native-touch/README.md
+          git rev-parse HEAD > build-out/native-touch/SOURCE-COMMIT.txt
+          (cd build-out/native-touch && shasum -a 256 *.ipa *.exe > SHA256SUMS.txt)
+
+      - name: Upload unsigned IPA and native-touch probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: BCD-NativeTouch-0.1.${{ steps.bn.outputs.n }}
+          path: build-out/native-touch/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
       # Full logs as an artifact -- the annotations above are truncated, and
       # digging them out of the raw job log is painful.

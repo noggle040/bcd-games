@@ -8,7 +8,8 @@ Existing Trackpad, Touch (mouse), Mouse-look, hardware mouse and controller mode
 ## Status and limitations
 - Experimental source implementation, not yet validated by an iOS build or a real device.
 - The pinned Wine 12 code supports pointer messages and basic `GetPointerInfo` / `GetPointerType`, but its legacy `WM_TOUCH`/ `GetTouchInputInfo` implementation, full pointer-frame history, contact geometry/pressure, and digitizer enumeration are not fully implemented. Games using those APIs exclusively may still need mouse mode. A follow-up needs to validate the exact input API used by each target game.
-- No IPA is published by this branch. The upstream GitHub Actions IPA job is intentionally limited to the owner's repository and depends on its build environment. A compatible macOS/Xcode build environment, BCD's submodule pins, and permitted Metal Shader Converter inputs are needed. Do not simply remove the guard or assume upstream private assets exist in this fork.
+- This branch includes a manual GitHub Actions build on the standard `xcode-27` arm64 runner. It uses the pinned public BCD sources and vendored converter inputs, and skips the upstream owner's private signing, upload and email steps. It produces an ad-hoc-signed unsigned IPA and a Windows diagnostic as a 3-day Actions artifact, not a public release. Artifacts in the public fork may be downloaded by authenticated GitHub users. The build is experimental and not a guarantee of device compatibility.
+- The IPA preserves BCD's original bundle identifier for runtime/JIT helper compatibility. Depending on the sideloader, it may replace an existing installation. Back up BCD's data before installing or use a separate signing identity if the sideloader supports it.
 
 ## Host test
 From the repository root:
@@ -26,3 +27,6 @@ The additional `python3 tests/host/check-native-windows-touch.py` runs the host 
 4. Drag outside the initial window and verify its target still receives the release; interrupt the app and confirm cancellation. Repeat after rotation/fold.
 5. Repeat in a direct launch and Wine desktop, with letterboxing and a windowed game. Test Duo tabletop and a connected mouse/controller.
 6. Test *Slay the Spire 2* and other lawfully obtained touch-aware games; note whether they consume pointer events or depend on legacy WM_TOUCH. Test mouse mode remains unchanged. If the game doesn't see touch, don't mark the feature as working until its actual Windows input API is supported.
+
+## Build an IPA (GitHub Actions)
+Open **Actions → Build BCD Native Touch IPA (unsigned)**, choose **Run workflow**, select branch `native-windows-touch`, and dispatch. The build can take several hours on a cold runner; a run is not a successful IPA until its artifact is available. Download the `BCD-NativeTouch-*` artifact, extract the IPA, and sideload it with your own existing signing method (SideStore/AltStore/LiveContainer). The archive also contains the Win32 probe and SHA-256 checksums. Do not install an unsigned IPA directly from Files.
