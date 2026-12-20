@@ -1971,13 +1971,21 @@ jobs:
             app/Madeira/gl/libvulkan_kosmickrisp.dylib
             app/Madeira/gl/libvulkan_kosmickrisp.version
             app/Madeira/licenses/KosmicKrisp-Mesa-license.rst
-          key: kosmickrisp-v1-${{ hashFiles('build/mesa-ios/build-kosmickrisp-bcd.sh', 'build/mesa-ios/build-kosmickrisp.sh', 'build/mesa-ios/build-playport-kosmickrisp.sh', 'build/mesa-ios/fetch-playport.py', 'build/mesa-ios/kk-stale-source.sh', 'build/mesa-ios/kosmickrisp-ios-arm64.cross', 'build/mesa-ios/kosmickrisp-patches/*.patch', 'build/mesa-ios/playport-patches/*.patch') }}
+          key: kosmickrisp-llvm22-v2-${{ hashFiles('build/mesa-ios/build-kosmickrisp-bcd.sh', 'build/mesa-ios/build-kosmickrisp.sh', 'build/mesa-ios/build-playport-kosmickrisp.sh', 'build/mesa-ios/fetch-playport.py', 'build/mesa-ios/kk-stale-source.sh', 'build/mesa-ios/kosmickrisp-ios-arm64.cross', 'build/mesa-ios/kosmickrisp-patches/*.patch', 'build/mesa-ios/playport-patches/*.patch') }}
 
       - name: Build KosmicKrisp for iOS
         id: kkbuild
         if: steps.kkcache.outputs.cache-hit != 'true'
         continue-on-error: true
-        run: bash build/mesa-ios/build-kosmickrisp-bcd.sh
+        run: |
+          # BCD's SPIRV translator has pins only for LLVM 21/22.
+          # Homebrew's unversioned llvm has moved to 23.
+          llvm22="$(brew --prefix llvm@22)/bin/llvm-config"
+          if [ ! -x "$llvm22" ]; then
+            brew install llvm@22
+          fi
+          test -x "$llvm22"
+          KK_LLVM_CONFIG="$llvm22" bash build/mesa-ios/build-kosmickrisp-bcd.sh
 
       - name: Save KosmicKrisp
         if: steps.kkcache.outputs.cache-hit != 'true' && steps.kkbuild.outcome == 'success'
@@ -1987,7 +1995,7 @@ jobs:
             app/Madeira/gl/libvulkan_kosmickrisp.dylib
             app/Madeira/gl/libvulkan_kosmickrisp.version
             app/Madeira/licenses/KosmicKrisp-Mesa-license.rst
-          key: kosmickrisp-v1-${{ hashFiles('build/mesa-ios/build-kosmickrisp-bcd.sh', 'build/mesa-ios/build-kosmickrisp.sh', 'build/mesa-ios/build-playport-kosmickrisp.sh', 'build/mesa-ios/fetch-playport.py', 'build/mesa-ios/kk-stale-source.sh', 'build/mesa-ios/kosmickrisp-ios-arm64.cross', 'build/mesa-ios/kosmickrisp-patches/*.patch', 'build/mesa-ios/playport-patches/*.patch') }}
+          key: kosmickrisp-llvm22-v2-${{ hashFiles('build/mesa-ios/build-kosmickrisp-bcd.sh', 'build/mesa-ios/build-kosmickrisp.sh', 'build/mesa-ios/build-playport-kosmickrisp.sh', 'build/mesa-ios/fetch-playport.py', 'build/mesa-ios/kk-stale-source.sh', 'build/mesa-ios/kosmickrisp-ios-arm64.cross', 'build/mesa-ios/kosmickrisp-patches/*.patch', 'build/mesa-ios/playport-patches/*.patch') }}
 
       # A build whose KosmicKrisp step failed must not carry a library of an earlier recipe: the package then has none.
       - name: Drop a stale KosmicKrisp after a failed build

@@ -146,11 +146,21 @@ check("the settings catalog's vulkan entry no longer says x64 only, and says wha
       '"vulkan": {"category": "Graphics", "title": "Vulkan for this game", "kind": "choice", "default": "",' in gen
       and "32-bit programs get no Vulkan" not in gen and "placed inside its own" in gen
       and 'ConfigOption(key: "vulkan", title: "Vulkan for this game", kind: .choice, defaultValue: "",' in catalog)
-doc = (root / "docs/VULKAN.md").read_text()
-check("docs/VULKAN.md has the 32-bit section", "## 32-bit programlar" in doc and "VK_EXT_external_memory_host" in doc
-      and "patch-wine-vulkan-wow64.py" in doc and "32-bit programa Vulkan yok" not in doc)
-readme = (root / "app/Madeira/vulkan/README.md").read_text()
-check("the bundle folder's README names both sets", "i386-windows" in readme and "arm64ec-windows" in readme)
+# export-public.py omits internal Markdown documentation. Check it when
+# present without skipping any of the actual code, patch, or Vulkan harness tests.
+doc_path = root / "docs/VULKAN.md"
+if doc_path.is_file():
+    doc = doc_path.read_text()
+    check("docs/VULKAN.md has the 32-bit section", "## 32-bit programlar" in doc and "VK_EXT_external_memory_host" in doc
+          and "patch-wine-vulkan-wow64.py" in doc and "32-bit programa Vulkan yok" not in doc)
+else:
+    print("SKIP: docs/VULKAN.md is absent (public export)")
+readme_path = root / "app/Madeira/vulkan/README.md"
+if readme_path.is_file():
+    readme = readme_path.read_text()
+    check("the bundle folder's README names both sets", "i386-windows" in readme and "arm64ec-windows" in readme)
+else:
+    print("SKIP: app/Madeira/vulkan/README.md is absent (public export)")
 
 # ---- the session code, run
 if shutil.which("clang") and sys.platform == "darwin":
