@@ -1,3 +1,4 @@
+// Modified for native Windows pointer touch, 2026-12-20.
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
@@ -420,7 +421,7 @@ import os
 
     private static var gesturesPage: BCDMenuPage {
         let input = InputSettings.shared
-        let pointer = input.touchMode ? "touch" : (input.relative ? "relative" : "absolute")
+        let pointer = input.nativeTouchMode ? "nativeTouch" : input.touchMode ? "touch" : (input.relative ? "relative" : "absolute")
         let desktop = BCDWindowsLive.shared.desktopSession
         let sections = BCDGestureHelp.sections(pointer: pointer, desktop: desktop, touchControls: TouchControlsModel.shared.visible,
                                                chord: BCDFeelLive.chord)

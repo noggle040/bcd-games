@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Check the opt-in input path is wired without replacing existing mouse paths."""
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory
+root = Path(__file__).resolve().parents[2]
+read = lambda p: (root / p).read_text()
+swift = read("app/Madeira/ContentView.swift")
+bridge = read("app/Madeira/Winios/Winios.m")
+driver = read("build/win32u-unix/driver_ios.c")
+server = read("build/wineserver/queue_ios.c")
+for phase in ("began", "moved", "ended", "cancelled"):
+    assert f"if routeNativeTouch(touches, event, .{phase}) {{ return }}" in swift
+assert 'nativeTouchMode = j["nativeTouchMode"] as? Bool ?? false' in swift
+assert "nativeTouchInterrupted(); return" in swift
+assert "winios_drain_native_touch();" in bridge
+start = driver.index("void winios_drv_post_native_touch(")
+end = driver.index("/* The dedicated navigation keys", start)
+native = driver[start:end]
+assert "input.type = INPUT_HARDWARE" in native
+for msg in ("WM_POINTERDOWN", "WM_POINTERUPDATE", "WM_POINTERUP", "POINTER_MESSAGE_FLAG_CANCELED"):
+    assert msg in native
+assert "input.type = INPUT_MOUSE" not in native
+assert "server_send_hardware_message( NULL, 0, &input, MAKELONG(nx, ny) )" in native
+assert "input->hw.msg == WM_POINTERDOWN );" in server
+assert "pointer->win = win ? win : shallow_window_from_point" in server
+with TemporaryDirectory() as d:
+    exe = str(Path(d) / "native-touch-test")
+    run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", str(root / "tests/host/native_touch_queue_checks.c"), "-o", exe], check=True)
+    run([exe], check=True)
+print("native Windows touch integration checks PASS")

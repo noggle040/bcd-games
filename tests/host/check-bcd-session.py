@@ -193,7 +193,7 @@ pad = block(live, "@MainActor enum BCDLivePadMode {")
 check("GameProfile(windowsPath: entry.windowsPath).set(GamepadInput.padModeKey, explicit ? value : nil)" in pad
       and "GamepadInput.sessionHIDKind" in pad and "BCDLivePadMode.set(value, for: entry)" in choose
       and "entry.desktop != true" in lib_menu, "the controller API: the game's file, live or after a restart")
-check('input.touchMode = value == "touch"' in choose and 'input.relative = value == "relative"' in choose
+check('input.mode = value == "nativeTouch" ? .nativeTouch : value == "touch" ? .touch : value == "relative" ? .relative : .absolute' in choose
       and "input.sensRel = value } else { input.sensAbs = value" in slide, "the pointer: mode and speed (InputSettings)")
 check('MadeiraConfig.flag("MADEIRA_SESSION_DIAGNOSTICS", fallback: false)' in lib_menu and "if sessionTools && sessionDiagnostics {" in lib_menu
       and "madeira_capture_request(1)" in act and "madeira_set_fence_mode(Int32(mode == 0 ? 7 : mode))" in choose

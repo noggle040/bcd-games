@@ -17,6 +17,8 @@ cc -std=c11 -Wall -Wextra -Werror tests/host/native_touch_queue_checks.c -o /tmp
 /tmp/bcd-native-touch-test
 ```
 
+The additional `python3 tests/host/check-native-windows-touch.py` runs the host test and checks the bridge wiring. `tests/host/native_touch_probe_win32.c` is a small Windows-side diagnostic to build with MSVC or MinGW and run in the fork before testing games; it logs each pointer contact and any promoted mouse clicks.
+
 ## Real-device validation checklist
 1. Build the app and its Wine runtime together, sideload on iPhone/iPad, and enable Native Windows touch.
 2. In a Win32 pointer-event diagnostic, verify that a tap produces down/up with `GetPointerType == PT_TOUCH`, and coordinates align at the edges of the viewport.
