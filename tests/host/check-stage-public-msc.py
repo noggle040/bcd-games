@@ -59,6 +59,33 @@ class StageTests(unittest.TestCase):
                     msc.stage(self.archive, self.target)
                 self.assertFalse(self.target.exists())
 
+    def test_prior_recovery_and_tampering(self):
+        from unittest.mock import patch
+        import hashlib
+        self.make_archive([member])
+        ipa_bytes = self.archive.read_bytes()
+        artifact = self.root / "prior.zip"
+        output = self.root / "recovered.ipa"
+        with zipfile.ZipFile(artifact, "w") as z:
+            z.writestr(msc.PRIOR_IPA_NAME, ipa_bytes)
+            z.writestr("SOURCE-COMMIT.txt", msc.PRIOR_SOURCE_COMMIT + "\n")
+        with patch.object(msc, "PRIOR_ARTIFACT_SHA256", msc.digest(artifact)), \
+             patch.object(msc, "PRIOR_IPA_SHA256", msc.digest(self.archive)), \
+             patch.object(msc, "PRIOR_MSC_SHA256", hashlib.sha256(b"sample").hexdigest()), \
+             patch.object(msc, "RELEASE_SHA256", "0" * 64):
+            msc.recover_prior_ipa(artifact, output)
+            msc.stage(output, self.target)
+            self.assertEqual(self.target.read_bytes(), b"sample")
+            msc.stage(output, self.target, verify=True)
+            with patch.object(msc, "PRIOR_MSC_SHA256", "0" * 64), self.assertRaises(ValueError):
+                msc.release_library(output)
+            with patch.object(msc, "PRIOR_IPA_SHA256", "0" * 64), self.assertRaises(ValueError):
+                msc.recover_prior_ipa(artifact, self.root / "invalid.ipa")
+            with patch.object(msc, "PRIOR_ARTIFACT_SHA256", "0" * 64), self.assertRaises(ValueError):
+                msc.recover_prior_ipa(artifact, self.root / "tampered.ipa")
+            self.assertFalse((self.root / "invalid.ipa").exists())
+            self.assertFalse((self.root / "tampered.ipa").exists())
+
     def test_symlink_member(self):
         link = zipfile.ZipInfo(member)
         link.create_system = 3
