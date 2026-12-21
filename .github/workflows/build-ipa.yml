@@ -2674,7 +2674,8 @@ jobs:
           grep -q MADEIRA_VK_HOST_SUBOPTIMAL wine/dlls/win32u/vulkan.c
           python3 tests/host/check-vk-present-ring.py --require-wine
           grep -q "madeira-bcd frame ring (Vulkan)" wine/dlls/win32u/vulkan.c
-          python3 tests/host/check-vk-fps-cap.py --require-wine
+          # Use exact controlled-clock pacing checks on shared CI; default local test measures real sleeps.
+          python3 tests/host/check-vk-fps-cap.py --require-wine --virtual-clock
           grep -q "madeira-bcd fps cap (Vulkan)" wine/dlls/win32u/vulkan.c
           python3 tests/host/check-wine-enumfonts-facename.py
           grep -q "madeira-bcd: NtGdiEnumFonts face name" wine/dlls/win32u/font.c

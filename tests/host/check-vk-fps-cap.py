@@ -9,13 +9,15 @@ Checks:
   1. the patch applies once to Wine's committed win32u/vulkan.c (a second run only says so), adds one line right before the host's
      present and nothing else, and fails by name when its anchor moved;
   2. with the frame ring, suboptimal and 32-bit Vulkan patches, the four apply in every order with the same result;
-  3. the pacing, compiled on the host from vulkan_ios.c and timed: 60, 40 and 30 FPS hold a fast game to the limit; no limit
+  3. the pacing, compiled on the host from vulkan_ios.c and timed (or exercised with a controlled Mach clock): 60, 40 and 30 FPS hold a fast game to the limit; no limit
      (vsync modes 0 and 2), MADEIRA_VK_FPS_CAP=0 and a link without the app's getter never wait; a game slower than the limit
      never waits either;
   4. wiring: the helper sits before Wine's vulkan.c in vulkan_ios.c, and CI runs this check and then the patch before win32u-unix
      is built.
 
-    tests/host/check-vk-fps-cap.py [--require-wine]     WINE_SRC=<wine tree> to name another tree
+    tests/host/check-vk-fps-cap.py [--require-wine] [--virtual-clock]     WINE_SRC=<wine tree> to name another tree
+    --virtual-clock checks requested pacing deadlines and overrun recovery without depending on host scheduling.
+    Without it, the original real-time macOS test still runs.
 """
 import itertools
 import os
@@ -26,6 +28,7 @@ from pathlib import Path
 
 R = Path(__file__).resolve().parents[2]
 REQUIRE = "--require-wine" in sys.argv
+VIRTUAL_CLOCK = "--virtual-clock" in sys.argv
 ok = True
 
 
@@ -123,13 +126,68 @@ with tempfile.TemporaryDirectory(prefix="bcd-vk-fps-cap-") as tmp_name:
     vk_ios = (R / "build/win32u-unix/vulkan_ios.c").read_text()
     start = vk_ios.index("#include <mach/mach_time.h>\nextern int madeira_get_vsync_locked(void) __attribute__((weak_import));")
     body = vk_ios[start:vk_ios.index("\n}\n", vk_ios.index("static __attribute__((unused)) void madeira_vk_fps_cap_pace(void)")) + 3]
+    # A hosted runner can oversleep by several frame periods. Use the exact
+    # production pacing function with only the Mach clock/wait API replaced
+    # for the deterministic CI variant. The original real-clock mode remains
+    # the default for local macOS timing measurements.
+    clock_flags = []
+    if VIRTUAL_CLOCK:
+        clock_include = tmp / "controlled-clock"
+        (clock_include / "mach").mkdir(parents=True)
+        (clock_include / "mach/mach_time.h").write_text(r'''
+#ifndef BCD_CONTROLLED_MACH_TIME
+#define BCD_CONTROLLED_MACH_TIME
+#include <stdint.h>
+#include <stdlib.h>
+/* Prefix the replacements to avoid system declarations transitively pulled in by libc headers. */
+#define mach_timebase_info_data_t bcd_test_timebase_info_data_t
+#define mach_timebase_info bcd_test_timebase_info
+#define mach_absolute_time bcd_test_absolute_time
+#define mach_wait_until bcd_test_wait_until
+typedef struct { uint32_t numer, denom; } mach_timebase_info_data_t;
+/* Non-unit Apple-style timebase: 24 MHz, 125/3 ns per tick. */
+static uint64_t bcd_ticks = 24000000;
+static unsigned bcd_waits;
+static int mach_timebase_info(mach_timebase_info_data_t *tb)
+{
+    tb->numer = 125;
+    tb->denom = 3;
+    return 0;
+}
+static uint64_t mach_absolute_time(void) { return bcd_ticks; }
+static int mach_wait_until(uint64_t deadline)
+{
+    if (deadline <= bcd_ticks) abort();
+    bcd_ticks = deadline;
+    /* Simulate a single late wakeup on the first real wait. */
+    if (++bcd_waits == 1)
+    {
+        const char *overshoot = getenv("TEST_OVERSHOOT_US");
+        if (overshoot) bcd_ticks += (uint64_t)strtoull(overshoot, NULL, 10) * 24;
+    }
+    return 0;
+}
+#endif
+''')
+        clock_flags = ["-I", str(clock_include), "-DBCD_VK_TEST_CLOCK=1"]
+        # On non-Darwin hosts, ordinary weak ELF symbols have the same
+        # missing-symbol behavior for this harness. Production stays unchanged.
+        if sys.platform != "darwin":
+            body = body.replace("weak_import", "weak")
+        print("pacing: deterministic Mach deadline test (not real-time FPS measurement)")
     (tmp / "pace.c").write_text("#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n#include <time.h>\n#include <unistd.h>\n" + body + r'''
+#ifdef BCD_VK_TEST_CLOCK
+static double now_ms(void) { return bcd_ticks / 24000.0; }
+static void work(int us) { bcd_ticks += (uint64_t)us * 24; }
+#else
 static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+static void work(int us) { if (us) usleep(us); }
+#endif
 int main(int argc, char **argv) {
   int frames = atoi(argv[1]), work_us = atoi(argv[2]);
   double t0 = now_ms(), waited = 0;
   for (int i = 0; i < frames; i++) {
-    if (work_us) usleep(work_us);
+    work(work_us);
     double a = now_ms();
     madeira_vk_fps_cap_pace();
     waited += now_ms() - a;
@@ -141,19 +199,27 @@ int main(int argc, char **argv) {
     # round 707 (A2 F12): the governor's fixed frame cap (server_ios.c's ios_fps_cap), set here from TEST_CAP
     (tmp / "getter.c").write_text('#include <stdlib.h>\nint madeira_get_vsync_locked(void) { const char *m = getenv("TEST_MODE"); return m ? atoi(m) : 1; }\n'
                                   'volatile int ios_fps_cap;\n__attribute__((constructor)) static void cap(void) { const char *c = getenv("TEST_CAP"); ios_fps_cap = c ? atoi(c) : 0; }\n')
-    builds = [subprocess.run(["cc", "-O1", "-Wall", "-Werror", "-o", str(tmp / "pace"), str(tmp / "pace.c"), str(tmp / "getter.c")], capture_output=True, text=True),
-              subprocess.run(["cc", "-O1", "-Wall", "-Werror", "-o", str(tmp / "pace-nogetter"), str(tmp / "pace.c"), "-Wl,-U,_madeira_get_vsync_locked", "-Wl,-U,_ios_fps_cap"], capture_output=True, text=True)]
+    weak_link = ["-Wl,-U,_madeira_get_vsync_locked", "-Wl,-U,_ios_fps_cap"] if sys.platform == "darwin" else []
+    common = ["cc", "-O1", "-Wall", "-Werror", *clock_flags]
+    builds = [subprocess.run(common + ["-o", str(tmp / "pace"), str(tmp / "pace.c"), str(tmp / "getter.c")], capture_output=True, text=True),
+              subprocess.run(common + ["-o", str(tmp / "pace-nogetter"), str(tmp / "pace.c")] + weak_link, capture_output=True, text=True)]
     check("the pacing compiles on the host, with the app's getter and without it", all(b.returncode == 0 for b in builds), "\n".join(b.stderr for b in builds))
     if all(b.returncode == 0 for b in builds):
         def timed(binary, frames, work_us, **env):
             e = {k: v for k, v in os.environ.items() if not k.startswith(("MADEIRA_", "TEST_"))}
             e.update(env)
             r = subprocess.run([str(tmp / binary), str(frames), str(work_us)], capture_output=True, text=True, env=e)
+            if r.returncode != 0:
+                raise RuntimeError(f"pacing harness {binary} failed ({r.returncode}): {r.stderr}")
             mean, waited = (float(x) for x in r.stdout.split())
             return mean, waited, r.stderr
 
         # the first frame starts the grid without a wait, so N frames take N - 1 periods
-        held = lambda mean, frames, period: period * (frames - 1) / frames * 0.97 <= mean <= period * (frames - 1) / frames + 2.5
+        def held(mean, frames, period, initial_work=0.0):
+            expected = (period * (frames - 1) + initial_work) / frames
+            if VIRTUAL_CLOCK:
+                return abs(mean - expected) < 0.005
+            return period * (frames - 1) / frames * 0.97 <= mean <= period * (frames - 1) / frames + 2.5
         m60, _, log = timed("pace", 31, 0, TEST_MODE="1")
         check(f"60 FPS: a fast game is held to 16.7 ms a frame ({m60:.2f} ms over 31 frames)", held(m60, 31, 1000 / 60))
         check("...and the log says once that the limit holds Vulkan presents", log.count("[winios-vk] the frame-rate limit holds Vulkan presents") == 1, log)
@@ -180,7 +246,14 @@ int main(int argc, char **argv) {
         check(f"a game slower than the limit (25 ms a frame) never waits ({slow_wait:.3f} ms a frame)", slow_wait < 1.0)
         m_mid, mid_wait, _ = timed("pace", 31, 8000, TEST_MODE="1")
         check(f"a faster game (8 ms of work a frame) is held to 16.7 ms ({m_mid:.2f} ms, {mid_wait:.2f} ms waited a frame)",
-              held(m_mid, 31, 1000 / 60) and mid_wait > 2.0)
+              held(m_mid, 31, 1000 / 60, initial_work=8.0) and
+              (abs(mid_wait - (1000 / 60 - 8.0) * 30 / 31) < 0.005 if VIRTUAL_CLOCK else mid_wait > 2.0))
+        if VIRTUAL_CLOCK:
+            late, late_wait, _ = timed("pace", 5, 0, TEST_MODE="1", TEST_OVERSHOOT_US="40000")
+            expected = (3 * (1000 / 60) + 40.0) / 5
+            check("a late wakeup resets the deadline grid without a second penalty, then normal pacing resumes",
+                  abs(late - expected) < 0.005 and abs(late_wait - expected) < 0.005,
+                  f"mean={late:.3f}, waited={late_wait:.3f}, expected={expected:.3f}")
 
 # 4. wiring
 vk_ios = (R / "build/win32u-unix/vulkan_ios.c").read_text()
