@@ -196,4 +196,19 @@ replace("src/video/windows/SDL_windowsevents.h", "extern void WIN_PumpEvents(_TH
 replace("src/video/windows/SDL_windowswindow.c",
         "    if (videodata->RegisterTouchWindow) {",
         "    if (WIN_BCDPointerTouchEnabled()) {\n        WIN_BCDInitPointerTouch();\n    } else if (videodata->RegisterTouchWindow) {")
+# MSVC v143 may emit the legacy x87 float-to-integer helper name.
+# Reuse the existing SDL no-CRT implementation, preserving the original ABI.
+replace("src/stdlib/SDL_stdlib.c", "void\n_ftol2_sse()\n{\n    _ftol();\n}",
+r'''void
+__declspec(naked)
+_ftol2()
+{
+    __asm { jmp _ftol }
+}
+
+void
+_ftol2_sse()
+{
+    _ftol();
+}''')
 print("SDL 2.0.10 pointer patch applied.")
