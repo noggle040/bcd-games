@@ -1,10 +1,13 @@
-name: Build on-screen native touch diagnostic
+name: Build file-output native touch diagnostic
 on:
   push:
     branches: [native-touch-visual-probe]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: bcd-native-touch-probe
+  cancel-in-progress: true
 jobs:
   build-probe:
     runs-on: ubuntu-latest
@@ -19,13 +22,13 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p probe-out
-          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -mwindows tests/host/native_touch_visual_probe_win32.c -o probe-out/NativeTouchVisualProbe.exe -luser32 -lgdi32
-          file probe-out/NativeTouchVisualProbe.exe | grep 'PE32+ executable'
-          x86_64-w64-mingw32-objdump -p probe-out/NativeTouchVisualProbe.exe | grep -E 'Subsystem|GetPointerInfo|GetPointerType'
-          (cd probe-out && sha256sum NativeTouchVisualProbe.exe > SHA256SUMS.txt)
+          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror tests/host/native_touch_file_probe_win32.c -o probe-out/NativeTouchFileProbe.exe -luser32
+          file probe-out/NativeTouchFileProbe.exe | grep 'PE32+ executable'
+          x86_64-w64-mingw32-objdump -p probe-out/NativeTouchFileProbe.exe | grep -E 'Subsystem|GetPointerInfo|GetPointerType'
+          (cd probe-out && sha256sum NativeTouchFileProbe.exe > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: BCD-NativeTouch-VisualProbe
+          name: BCD-NativeTouch-FileProbe
           path: probe-out/
           if-no-files-found: error
           retention-days: 3
