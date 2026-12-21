@@ -9,20 +9,23 @@ permissions:
   contents: read
 jobs:
   inspect:
-    runs-on: ubuntu-latest
+    runs-on: xcode-27
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: .gitmodules
-          sparse-checkout-cone-mode: false
+          submodules: recursive
+          persist-credentials: false
       - name: Read pinned Wine sources
         run: |
-          git submodule update --init --depth 1 wine
           mkdir -p inspect
           git -C wine rev-parse HEAD > inspect/WINE-REVISION.txt
           cd wine
-          cp --parents dlls/user32/{input,message,win,defwnd,sysparams}.c dlls/user32/user_private.h dlls/user32/user32.spec dlls/win32u/{input,message,window,sysparams}.c dlls/win32u/win32u_private.h dlls/win32u/win32u.spec include/{ntuser,winuser,wine/server_protocol}.h server/{queue,window,protocol.def} ../inspect/ || true
+          for f in dlls/user32/{input,message,win,defwnd,sysparams}.c dlls/user32/user_private.h dlls/user32/user32.spec dlls/win32u/{input,message,window,sysparams}.c dlls/win32u/win32u_private.h dlls/win32u/win32u.spec include/{ntuser,winuser,wine/server_protocol}.h server/{queue,window,protocol.def}; do
+            test -f "$f" || continue
+            mkdir -p "../inspect/$(dirname "$f")"
+            cp "$f" "../inspect/$f"
+          done
           test -f ../inspect/dlls/user32/input.c
           test -f ../inspect/dlls/win32u/message.c
       - uses: actions/upload-artifact@v4
