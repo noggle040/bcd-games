@@ -45,12 +45,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The original public source URLs returned 404. The mirror preflight
-          # verified these public repositories contain every identical Git pin.
-          git config submodule.wine.url https://github.com/ioraysilva/bcd-wine.git
-          git config submodule.FEX.url https://github.com/ioraysilva/bcd-fex.git
-          git config submodule.dxmt.url https://github.com/ioraysilva/bcd-dxmt.git
-          git config submodule.madeira-dock.url https://github.com/ioraysilva/bcd-dock.git
+          # .gitmodules points to the verified mirrors; keep the gitlink pins.
+          git submodule sync --recursive
           git submodule update --init --recursive --depth 1
           test "$(git -C FEX rev-parse HEAD)" = "96ce68ff68b3ac5a022d3c07fcf3ca6ec1ac11d5"
           test "$(git -C dxmt rev-parse HEAD)" = "55cecd983b1dc224a9cbd84ed4c682eb26a37ac7"
@@ -120,9 +116,8 @@ jobs:
           fi
           df -h .
 
-      # Public BCD's source export omits the proprietary iOS shader converter.
-      # Validate its official release archive and actual iOS API before any
-      # expensive compilation. Never commit or cache the standalone dylib.
+      # Recover the exact successful fork build, not the removed upstream release.
+      # Never commit or cache the individual proprietary converter.
       - name: Stage and validate pinned iOS shader converter
         shell: bash
         env:
@@ -130,24 +125,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/host/check-stage-public-msc.py
+          python3 tests/host/check-runtime-recovery.py
           if [ ! -f app/Madeira/d3d12/libmetalirconverter.dylib ]; then
-            release_ipa="$RUNNER_TEMP/BCD-upstream-v0.1.1023.ipa"
-            if ! python3 tools/stage-public-msc.py "$release_ipa" --download; then
-              echo "::warning::Original release unavailable or invalid; using exact verified 1031 build artifact"
-              prior_zip="$RUNNER_TEMP/BCD-1031-artifact.zip"
-              # Download only the pinned successful run's immutable artifact.
-              # Authorization is scoped to this step; curl does not forward
-              # the API Authorization header to another redirect host.
-              curl --fail --location --retry 3 --silent --show-error \
-                --proto '=https' --proto-redir '=https' \
-                -H "Authorization: Bearer $GH_TOKEN" \
-                -H "Accept: application/vnd.github+json" \
-                -o "$prior_zip" \
-                "https://api.github.com/repos/noggle040/bcd-games/actions/artifacts/17421481529/zip"
-              release_ipa="$RUNNER_TEMP/BCD-verified-1031.ipa"
-              python3 tools/stage-public-msc.py "$release_ipa" --recover-1031 "$prior_zip"
-              rm -f "$prior_zip"
-            fi
+            prior_zip="$RUNNER_TEMP/BCD-1031-artifact.zip"
+            release_ipa="$RUNNER_TEMP/BCD-verified-1031.ipa"
+            python3 tools/recover-1031-runtime.py "$prior_zip"
+            python3 tools/stage-public-msc.py "$release_ipa" --recover-1031 "$prior_zip"
+            rm -f "$prior_zip"
             export BCD_MSC_RELEASE_IPA="$release_ipa"
             echo "BCD_MSC_RELEASE_IPA=$release_ipa" >> "$GITHUB_ENV"
           fi

@@ -1,0 +1,39 @@
+name: Preserve verified BCD 1031 runtime archive
+on:
+  push:
+    branches: [native-windows-touch]
+    paths:
+      - '.github/workflows/preserve-runtime.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: preserve-bcd-1031-runtime
+  cancel-in-progress: false
+
+jobs:
+  preserve:
+    if: github.repository == 'noggle040/bcd-games' && github.ref == 'refs/heads/native-windows-touch'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Test archive recovery
+        run: python3 tests/host/check-runtime-recovery.py
+      - name: Recover exact verified successful build archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/recover-1031-runtime.py "$RUNNER_TEMP/BCD-1031-artifact.zip"
+      - name: Preserve unchanged archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: BCD-1031-runtime-recovery
+          path: ${{ runner.temp }}/BCD-1031-artifact.zip
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
