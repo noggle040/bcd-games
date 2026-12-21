@@ -1100,6 +1100,7 @@ jobs:
           python3 tests/host/check-msc-ios.py
           python3 tests/host/check-win32u-archive.py
           python3 tests/host/check-wine12-imports.py
+          python3 tests/host/check-wine12-stage-order.py
           python3 tests/host/check-wine12-registry.py
           python3 tests/host/check-wine12-upgrade.py
           python3 tests/host/check-wine12-gecko.py
@@ -4094,11 +4095,6 @@ jobs:
             wine/build-i386
           key: ${{ steps.wine12perev.outputs.key }}
 
-      - name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS
-        if: env.MINGW_OK == '1'
-        shell: bash
-        run: python3 -B build/wine12/stage-single-engine-pe.py --skip-audit
-
       - name: i386 farm revision
         id: i386rev
         shell: bash
@@ -4121,7 +4117,9 @@ jobs:
       - name: Build i386 farm (WoW64)
         if: steps.farmcache.outputs.cache-hit != 'true' && env.MINGW_OK == '1'
         shell: bash
-        run: DXMT_ONLY=1 bash build/wine-i386/build.sh
+        run: |
+          set -euo pipefail
+          DXMT_ONLY=1 bash build/wine-i386/build.sh 2>&1 | tee wine12-dxmt-i386.log
 
       - name: Save i386 farm
         if: steps.farmcache.outputs.cache-hit != 'true' && env.MINGW_OK == '1'
@@ -4136,6 +4134,20 @@ jobs:
             app/Madeira/i386-windows/dxgi.dll
             app/Madeira/i386-windows/winemetal.dll
           key: ${{ steps.i386rev.outputs.key }}
+
+      # The public source export does not carry the i386 DXMT binaries.
+      # The Vulkan staging audit checks import closure across the entire farm,
+      # including d3d10.dll -> d3d10core.dll / dxgi.dll. Install DXMT first,
+      # then stage and verify the Wine modules (KEEP_NON_WINE retains DXMT).
+      - name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS
+        if: env.MINGW_OK == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for dll in d3d10core.dll dxgi.dll d3d11.dll winemetal.dll d3d9.dll d3d9shim.dll d3d9-emulated.dll; do
+            test -s "app/Madeira/i386-windows/$dll" || { echo "::error::missing i386 DXMT output: $dll"; exit 1; }
+          done
+          python3 -u -B build/wine12/stage-single-engine-pe.py --skip-audit 2>&1 | tee wine12-stage.log
 
       # madeira-bcd: DXMT's Direct3D 9 frontend compiled for arm64ec (tools/build-d3d9-x64-dll.sh), shipped as
       # arm64ec-windows/d3d9-dxmt.dll NEXT TO Wine's d3d9.dll, which stays the default: a 64-bit game gets it as its d3d9.dll only
