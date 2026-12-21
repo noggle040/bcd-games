@@ -1,0 +1,31 @@
+name: Build on-screen native touch diagnostic
+on:
+  push:
+    branches: [native-touch-visual-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Windows C compiler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Compile and verify diagnostic
+        run: |
+          set -euxo pipefail
+          mkdir -p probe-out
+          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -mwindows tests/host/native_touch_visual_probe_win32.c -o probe-out/NativeTouchVisualProbe.exe -luser32 -lgdi32
+          file probe-out/NativeTouchVisualProbe.exe | grep 'PE32+ executable'
+          x86_64-w64-mingw32-objdump -p probe-out/NativeTouchVisualProbe.exe | grep -E 'Subsystem|GetPointerInfo|GetPointerType'
+          (cd probe-out && sha256sum NativeTouchVisualProbe.exe > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BCD-NativeTouch-VisualProbe
+          path: probe-out/
+          if-no-files-found: error
+          retention-days: 3
