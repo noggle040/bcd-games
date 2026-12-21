@@ -38,8 +38,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
           persist-credentials: false
+
+      - name: Checkout identical pinned public runtime sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The original public source URLs returned 404. The mirror preflight
+          # verified these public repositories contain every identical Git pin.
+          git config submodule.wine.url https://github.com/ioraysilva/bcd-wine.git
+          git config submodule.FEX.url https://github.com/ioraysilva/bcd-fex.git
+          git config submodule.dxmt.url https://github.com/ioraysilva/bcd-dxmt.git
+          git config submodule.madeira-dock.url https://github.com/ioraysilva/bcd-dock.git
+          git submodule update --init --recursive --depth 1
+          test "$(git -C FEX rev-parse HEAD)" = "96ce68ff68b3ac5a022d3c07fcf3ca6ec1ac11d5"
+          test "$(git -C dxmt rev-parse HEAD)" = "55cecd983b1dc224a9cbd84ed4c682eb26a37ac7"
+          test "$(git -C madeira-dock rev-parse HEAD)" = "f3e7b024e1735333fb2c26504bca155adb0b6196"
+          test "$(git -C wine rev-parse HEAD)" = "41b95aa278c6e546f97649ed7c55578ae26f6bf7"
+          git submodule status --recursive
+
+      - name: Add legacy Windows touch to the BCD runtime
+        run: |
+          python3 tools/patch-wine-legacy-touch.py
+          python3 tests/host/check-legacy-windows-touch.py
 
       - name: Public fork validation scope
         run: |
@@ -2771,6 +2793,8 @@ jobs:
           mkdir -p build-out/native-touch
           "$MINGW/bin/x86_64-w64-mingw32-clang" -std=c11 -Wall -Wextra -Werror \
             tests/host/native_touch_probe_win32.c -o build-out/native-touch/NativeTouchProbe.exe -luser32
+          "$MINGW/bin/i686-w64-mingw32-clang" -std=c11 -Wall -Wextra -Werror \
+            tests/host/legacy_touch_probe_win32.c -o build-out/native-touch/LegacyTouchProbe32.exe -luser32
 
       - name: Save llvm-mingw
         if: env.MINGW_OK == '1' && steps.mingwcache.outputs.cache-hit != 'true'
@@ -4155,7 +4179,7 @@ jobs:
       - name: Wine 12 PE build key
         id: wine12perev
         shell: bash
-        run: echo "key=wine12-pe-$(git -C wine rev-parse HEAD)-${{ hashFiles('build/wine12/build-single-engine-pe.sh', 'build/wine12/modules.tsv', 'build/wine12/profiles.py', 'build/wine12/editions.py', 'build/wine12/gecko.py', 'build/wine12/win64-crt-specs/*.spec') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=wine12-pe-$(git -C wine rev-parse HEAD)-${{ hashFiles('tools/patch-wine-legacy-touch.py', 'build/wine12/build-single-engine-pe.sh', 'build/wine12/modules.tsv', 'build/wine12/profiles.py', 'build/wine12/editions.py', 'build/wine12/gecko.py', 'build/wine12/win64-crt-specs/*.spec') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore Wine 12 PE build trees
         id: wine12pecache
@@ -4166,12 +4190,21 @@ jobs:
             wine/build-aarch64
             wine/build-i386
           key: ${{ steps.wine12perev.outputs.key }}
+          restore-keys: |
+            wine12-pe-${{ steps.winerev.outputs.sha }}-
 
       - name: Build Wine 12 PE modules and profiles (arm64ec, aarch64, i386)
         id: wine12pebuild
         if: steps.wine12pecache.outputs.cache-hit != 'true' && env.MINGW_OK == '1'
         shell: bash
-        run: bash build/wine12/build-single-engine-pe.sh all
+        run: |
+          # Force recompilation of modified USER32 files even when the same
+          # pinned pre-patch Wine build trees were restored from cache.
+          for arch in arm64ec aarch64 i386; do
+            dir="wine/build-$arch/dlls/user32/$arch-windows"
+            rm -f "$dir/input.o" "$dir/message.o" "$dir/defwnd.o" "$dir/user32.dll"
+          done
+          bash build/wine12/build-single-engine-pe.sh all
 
       - name: Save Wine 12 PE build trees
         if: steps.wine12pecache.outputs.cache-hit != 'true' && steps.wine12pebuild.outcome == 'success'
@@ -6704,6 +6737,17 @@ jobs:
           target="build-out/native-touch/BCD-NativeTouch-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa"
           mv "$ipa" "$target"
           unzip -tq "$target"
+          # Confirm the actual packaged user32 DLLs contain the new property
+          # name (the original stubs did not), not a restored pre-patch farm.
+          python3 - "$target" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as ipa:
+              for arch in ("arm64ec", "aarch64", "i386"):
+                  member = f"Payload/Madeira.app/{arch}-windows/user32.dll"
+                  data = ipa.read(member)
+                  assert "BCD_LEGACY_TOUCH".encode("utf-16le") in data, member
+                  print("Verified legacy touch in", member)
+          PY
           cp docs/local-build/NATIVE-WINDOWS-TOUCH.md build-out/native-touch/README.md
           git rev-parse HEAD > build-out/native-touch/SOURCE-COMMIT.txt
           (cd build-out/native-touch && shasum -a 256 *.ipa *.exe > SHA256SUMS.txt)
