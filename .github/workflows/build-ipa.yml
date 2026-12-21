@@ -114,6 +114,22 @@ jobs:
           fi
           python3 tests/host/check-msc-ios.py
 
+      # Reuse only the unchanged native DXC from the authenticated official
+      # v0.1.1023 release (same native_dxc.py, source pin and port patch).
+      # A missing, wrong-architecture or invalid release member triggers the
+      # normal source build, never an unverified or x64 substitute.
+      - name: Prefer verified upstream native DirectX Shader Compiler
+        if: env.BCD_MSC_RELEASE_IPA != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tests/host/check-stage-public-dxc.py
+          if python3 tools/stage-public-dxc.py "$BCD_MSC_RELEASE_IPA"; then
+            echo "BCD_DXC_FROM_RELEASE=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Official native DXC did not pass verification; rebuilding from pinned source"
+          fi
+
       - name: Check generated settings catalog
         run: python3 tests/host/check-config-catalog.py
 
@@ -2762,6 +2778,78 @@ jobs:
         with:
           path: toolchains/llvm-mingw-20260421-ucrt-macos-universal
           key: llvm-mingw-20260421-ucrt-macos-universal
+
+      # madeira-bcd (round 663, item 7c): dxcompiler-optin.dll, DirectX Shader Compiler (DXC 1.9.2609).
+      # First ensure the pinned source/host tablegen & x64 baseline exist, then build/ship the native
+      # ARM64EC dxcompiler-optin.dll via build/wine12/native_dxc.py.
+      - name: Restore dxcompiler.dll (DirectX Shader Compiler, x86-64)
+        if: env.BCD_DXC_FROM_RELEASE != '1'
+        id: dxccache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/dxc-win/out
+          key: dxc-win-x64-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'tools/build-dxcompiler.sh') }}
+
+      - name: Build dxcompiler.dll and ship it as dxcompiler-optin.dll
+        if: env.MINGW_OK == '1' && env.BCD_DXC_FROM_RELEASE != '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/build-dxcompiler.sh 2>&1 | tee dxc-x64.log
+
+      - name: Save dxcompiler.dll
+        if: env.BCD_DXC_FROM_RELEASE != '1' && steps.dxccache.outputs.cache-hit != 'true' && hashFiles('build/dxc-win/out/dxcompiler.dll') != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: build/dxc-win/out
+          key: dxc-win-x64-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'tools/build-dxcompiler.sh') }}
+
+      - name: Restore native ARM64EC dxcompiler.dll
+        if: env.BCD_DXC_FROM_RELEASE != '1'
+        id: dxceccache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/dxc-win/out-ec
+          key: dxc-win-arm64ec-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'build/wine12/native_dxc.py', 'tools/build-dxcompiler.sh') }}
+
+      - name: Build native ARM64EC dxcompiler.dll and ship as dxcompiler-optin.dll
+        if: env.MINGW_OK == '1' && env.BCD_DXC_FROM_RELEASE != '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          MINGW_BIN="$PWD/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
+          OUT_EC="$PWD/build/dxc-win/out-ec"
+          if [ -f "$OUT_EC/dxcompiler.dll" ] && [ -f "$OUT_EC/built.json" ]; then
+            python3 -B - "$OUT_EC" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "build/wine12")
+          import native_dxc
+          native_dxc.product(Path(sys.argv[1]))
+          PY
+          else
+            if [ ! -x "$PWD/build/dxc-win/work/host/bin/llvm-tblgen" ] || [ ! -x "$PWD/build/dxc-win/work/host/bin/clang-tblgen" ]; then
+              TMP_X64="$(mktemp -d /tmp/bcd-dxc-x64.XXXXXX)"
+              OUT="$TMP_X64" bash tools/build-dxcompiler.sh
+              rm -rf "$TMP_X64"
+            fi
+            SCRATCH="$(mktemp -d /tmp/bcd-dxc-ec.XXXXXX)"
+            trap 'find "$SCRATCH" -type f -name build.log -exec cp {} "$GITHUB_WORKSPACE/native-dxc.log" \; ; rm -rf "$SCRATCH"' EXIT
+            BUILT="$(python3 -B build/wine12/native_dxc.py "$PWD" "$SCRATCH" "$MINGW_BIN" | tail -n 1)"
+            mkdir -p "$OUT_EC"
+            cp "$BUILT/dxcompiler.dll" "$OUT_EC/dxcompiler.dll"
+            cp "$BUILT/built.json" "$OUT_EC/built.json"
+          fi
+          cp "$OUT_EC/dxcompiler.dll" app/Madeira/arm64ec-windows/dxcompiler-optin.dll
+          echo "::notice::native ARM64EC dxcompiler-optin.dll shipped ($(wc -c < app/Madeira/arm64ec-windows/dxcompiler-optin.dll | tr -d ' ') bytes)"
+
+      - name: Save native ARM64EC dxcompiler.dll
+        if: env.BCD_DXC_FROM_RELEASE != '1' && steps.dxceccache.outputs.cache-hit != 'true' && hashFiles('build/dxc-win/out-ec/dxcompiler.dll') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build/dxc-win/out-ec
+          key: dxc-win-arm64ec-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'build/wine12/native_dxc.py', 'tools/build-dxcompiler.sh') }}
 
       # Bundle stock GC64 LuaJIT for LÖVE games and a second variant for
       # games whose Lua scripts use C-style comments. The loader selects the
@@ -5631,74 +5719,6 @@ jobs:
       - name: Verify Wine media reader DLLs
         run: python3 tools/check-wine-media-dlls.py app/Madeira/arm64ec-windows
 
-      # madeira-bcd (round 663, item 7c): dxcompiler-optin.dll, DirectX Shader Compiler (DXC 1.9.2609).
-      # First ensure the pinned source/host tablegen & x64 baseline exist, then build/ship the native
-      # ARM64EC dxcompiler-optin.dll via build/wine12/native_dxc.py.
-      - name: Restore dxcompiler.dll (DirectX Shader Compiler, x86-64)
-        id: dxccache
-        uses: actions/cache/restore@v4
-        with:
-          path: build/dxc-win/out
-          key: dxc-win-x64-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'tools/build-dxcompiler.sh') }}
-
-      - name: Build dxcompiler.dll and ship it as dxcompiler-optin.dll
-        if: env.MINGW_OK == '1'
-        continue-on-error: true
-        run: bash tools/build-dxcompiler.sh
-
-      - name: Save dxcompiler.dll
-        if: steps.dxccache.outputs.cache-hit != 'true' && hashFiles('build/dxc-win/out/dxcompiler.dll') != ''
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: build/dxc-win/out
-          key: dxc-win-x64-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'tools/build-dxcompiler.sh') }}
-
-      - name: Restore native ARM64EC dxcompiler.dll
-        id: dxceccache
-        uses: actions/cache/restore@v4
-        with:
-          path: build/dxc-win/out-ec
-          key: dxc-win-arm64ec-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'build/wine12/native_dxc.py', 'tools/build-dxcompiler.sh') }}
-
-      - name: Build native ARM64EC dxcompiler.dll and ship as dxcompiler-optin.dll
-        if: env.MINGW_OK == '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          MINGW_BIN="$PWD/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
-          OUT_EC="$PWD/build/dxc-win/out-ec"
-          if [ -f "$OUT_EC/dxcompiler.dll" ] && [ -f "$OUT_EC/built.json" ]; then
-            python3 -B - "$OUT_EC" <<'PY'
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, "build/wine12")
-          import native_dxc
-          native_dxc.product(Path(sys.argv[1]))
-          PY
-          else
-            if [ ! -x "$PWD/build/dxc-win/work/host/bin/llvm-tblgen" ] || [ ! -x "$PWD/build/dxc-win/work/host/bin/clang-tblgen" ]; then
-              TMP_X64="$(mktemp -d /tmp/bcd-dxc-x64.XXXXXX)"
-              OUT="$TMP_X64" bash tools/build-dxcompiler.sh
-              rm -rf "$TMP_X64"
-            fi
-            SCRATCH="$(mktemp -d /tmp/bcd-dxc-ec.XXXXXX)"
-            trap 'rm -rf "$SCRATCH"' EXIT
-            BUILT="$(python3 -B build/wine12/native_dxc.py "$PWD" "$SCRATCH" "$MINGW_BIN" | tail -n 1)"
-            mkdir -p "$OUT_EC"
-            cp "$BUILT/dxcompiler.dll" "$OUT_EC/dxcompiler.dll"
-            cp "$BUILT/built.json" "$OUT_EC/built.json"
-          fi
-          cp "$OUT_EC/dxcompiler.dll" app/Madeira/arm64ec-windows/dxcompiler-optin.dll
-          echo "::notice::native ARM64EC dxcompiler-optin.dll shipped ($(wc -c < app/Madeira/arm64ec-windows/dxcompiler-optin.dll | tr -d ' ') bytes)"
-
-      - name: Save native ARM64EC dxcompiler.dll
-        if: steps.dxceccache.outputs.cache-hit != 'true' && hashFiles('build/dxc-win/out-ec/dxcompiler.dll') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: build/dxc-win/out-ec
-          key: dxc-win-arm64ec-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'build/wine12/native_dxc.py', 'tools/build-dxcompiler.sh') }}
-
       # M1-S10 (build 708): icuuc-optin.dll and icuin-optin.dll, ICU4C 78.3 (Unicode licence) built for ARM64EC.
       - name: Restore ICU (icuuc.dll and icuin.dll, ARM64EC)
         id: icucache
@@ -5719,6 +5739,10 @@ jobs:
         with:
           path: build/icu-win/out
           key: icu-win-arm64ec-v1-${{ hashFiles('tools/build-icu-optin.sh', 'build/icu-win/trim-data.py', 'build/icu-win/icu-probe.c', 'build/icu-win/icu-probe.expected', 'build/icu-win/check-icu-dlls.py', 'build/icu-win/ICU-LICENSE.txt') }}
+
+      - name: Verify reused native DXC remains unchanged after Wine staging
+        if: env.BCD_DXC_FROM_RELEASE == '1'
+        run: python3 tools/stage-public-dxc.py "$BCD_MSC_RELEASE_IPA" --verify-staged
 
       - name: Verify the opt-in DLLs the lists and rules name
         run: python3 tools/check-optin-dlls-shipped.py app/Madeira/arm64ec-windows
@@ -6699,7 +6723,9 @@ jobs:
         if: always()
         with:
           name: build-logs
-          path: "*.log"
+          path: |
+            *.log
+            build/dxc-win/work/*.log
           if-no-files-found: ignore
 
       - name: Dump first build errors (on failure)

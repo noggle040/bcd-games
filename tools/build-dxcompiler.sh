@@ -79,10 +79,16 @@ fi
 # A no-op once they are there.
 git -C "$SRC" submodule update -q --init --depth 1 external/DirectX-Headers external/SPIRV-Headers external/SPIRV-Tools
 
+# The release already includes its generated in-tree sources. The upstream
+# HCT.cmake option keeps those pinned files instead of regenerating them
+# with whichever clang-format is installed on CI. Build-dir generation stays on.
+git -C "$SRC" diff --exit-code -- utils/hct include/dxc/DXIL cmake/modules/HCT.cmake
+
 # 2. The two tablegen tools for the Mac itself (the cross build runs them).
 COMMON=(-G Ninja -C "$SRC/cmake/caches/PredefinedParams.cmake" -DCMAKE_BUILD_TYPE=Release
         -DHLSL_INCLUDE_TESTS=OFF -DENABLE_SPIRV_CODEGEN=OFF -DSPIRV_BUILD_TESTS=OFF -DLLVM_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_TESTS=OFF
-        -DLLVM_BUILD_TESTS=OFF -DLLVM_APPEND_VC_REV=OFF -DLLVM_ENABLE_ASSERTIONS=OFF -DHLSL_BUILD_DXILCONV=OFF)
+        -DLLVM_BUILD_TESTS=OFF -DLLVM_APPEND_VC_REV=OFF -DLLVM_ENABLE_ASSERTIONS=OFF -DHLSL_BUILD_DXILCONV=OFF
+        -DHLSL_DISABLE_SOURCE_GENERATION=ON)
 cmake -S "$SRC" -B "$WORK/host" "${COMMON[@]}" -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
     > "$WORK/host-configure.log" 2>&1 || { tail -30 "$WORK/host-configure.log"; exit 1; }
 ninja -C "$WORK/host" -j"$JOBS" llvm-tblgen clang-tblgen > "$WORK/host-build.log" 2>&1 || { tail -30 "$WORK/host-build.log"; exit 1; }

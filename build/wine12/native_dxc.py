@@ -115,7 +115,8 @@ def build(cache, scratch, mingw):
                  '-DCMAKE_BUILD_TYPE=Release', '-DHLSL_INCLUDE_TESTS=OFF', '-DENABLE_SPIRV_CODEGEN=OFF',
                  '-DSPIRV_BUILD_TESTS=OFF', '-DLLVM_INCLUDE_TESTS=OFF', '-DCLANG_INCLUDE_TESTS=OFF',
                  '-DLLVM_BUILD_TESTS=OFF', '-DLLVM_APPEND_VC_REV=OFF', '-DLLVM_ENABLE_ASSERTIONS=OFF',
-                 '-DHLSL_BUILD_DXILCONV=OFF', f'-DCMAKE_TOOLCHAIN_FILE={toolchain}',
+                 '-DHLSL_BUILD_DXILCONV=OFF', '-DHLSL_DISABLE_SOURCE_GENERATION=ON',
+                 f'-DCMAKE_TOOLCHAIN_FILE={toolchain}',
                  f'-DLLVM_TABLEGEN={programs[0]}', f'-DCLANG_TABLEGEN={programs[1]}',
                  '-DCMAKE_C_FLAGS=' + flags, '-DCMAKE_CXX_FLAGS=' + flags,
                  # Keep the COFF header and CodeView record stable across builds.
