@@ -1,0 +1,57 @@
+name: SDL2 Win32 pointer touch test
+on:
+  push:
+    branches: [sdl2-pointer-compat-test]
+    paths:
+      - 'tests/compat/**'
+      - '.github/workflows/sdl2-pointer-compat-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/compat
+      - uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL
+          ref: 0e9560aea22818884921e5e5064953257bfe7fa7
+          path: sdl-src
+      - name: Apply pointer bridge
+        shell: pwsh
+        run: |
+          python tests/compat/patch-sdl2-windows-pointer.py sdl-src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          #define SDL_REVISION "2.0.10-bcd-pointer-test"
+          #define SDL_REVISION_NUMBER 0
+          '@ | Set-Content -Encoding ascii sdl-src/include/SDL_revision.h
+      - name: Build 32-bit SDL2 with MSVC
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) { throw "MSBuild missing" }
+          & $msbuild sdl-src/VisualC/SDL/SDL.vcxproj /m /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 "/p:OutDir=$($env:GITHUB_WORKSPACE)/sdl-out/" /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path sdl-out/SDL2.dll)) { throw "SDL2.dll not built" }
+      - name: Package
+        shell: pwsh
+        run: |
+          python -c "import struct; b=open('sdl-out/SDL2.dll','rb').read(); assert struct.unpack_from('<H',b,struct.unpack_from('<I',b,60)[0]+4)[0]==0x14c; print('Verified i386 PE')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item sdl-out/SDL2.dll package
+          Copy-Item sdl-src/COPYING.txt package/SDL-LICENSE.txt
+          Copy-Item tests/compat/patch-sdl2-windows-pointer.py package
+          Get-FileHash package/SDL2.dll -Algorithm SHA256 | Format-List
+          "Upstream source: libsdl-org/SDL 0e9560aea22818884921e5e5064953257bfe7fa7" | Set-Content package/SOURCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SDL2-2.0.10-Win32-pointer-test
+          path: package/
+          if-no-files-found: error
