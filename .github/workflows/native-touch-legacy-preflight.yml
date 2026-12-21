@@ -1,20 +1,26 @@
-name: Native touch Wine input source preflight
+name: Native touch pinned source preflight
 on:
   push:
     branches: [native-touch-legacy-preflight]
-    paths:
-      - '.github/workflows/native-touch-legacy-preflight.yml'
-  workflow_dispatch:
-permissions:
-  contents: read
+    paths: ['.github/workflows/native-touch-legacy-preflight.yml']
 jobs:
-  inspect:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: .gitmodules
-          sparse-checkout-cone-mode: false
-      - name: Identify pinned source revisions
-        run: git ls-tree HEAD wine FEX dxmt madeira-dock
+          submodules: false
+          persist-credentials: false
+      - name: Verify identical public mirror pins
+        run: |
+          set -euxo pipefail
+          git config submodule.wine.url https://github.com/ioraysilva/bcd-wine.git
+          git config submodule.FEX.url https://github.com/ioraysilva/bcd-fex.git
+          git config submodule.dxmt.url https://github.com/ioraysilva/bcd-dxmt.git
+          git config submodule.madeira-dock.url https://github.com/ioraysilva/bcd-dock.git
+          git submodule update --init --recursive --depth 1
+          test "$(git -C FEX rev-parse HEAD)" = "96ce68ff68b3ac5a022d3c07fcf3ca6ec1ac11d5"
+          test "$(git -C dxmt rev-parse HEAD)" = "55cecd983b1dc224a9cbd84ed4c682eb26a37ac7"
+          test "$(git -C madeira-dock rev-parse HEAD)" = "f3e7b024e1735333fb2c26504bca155adb0b6196"
+          test "$(git -C wine rev-parse HEAD)" = "41b95aa278c6e546f97649ed7c55578ae26f6bf7"
+          git submodule status --recursive
