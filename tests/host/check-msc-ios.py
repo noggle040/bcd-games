@@ -3,7 +3,6 @@
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """Check the converter header, Apple iOS image and service API together."""
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -24,8 +23,12 @@ if not library.exists():
     print('Headers verified, iOS converter not bundled with exported sources')
     raise SystemExit(0)
 subprocess.run(['bash', ROOT / 'build/madeira-d3d12/deps.sh'], check=True)
-pin = hashlib.sha256(library.read_bytes()).hexdigest()
+# The upstream notice and installer document the original unsigned file's pin.
+# deps.sh separately verifies a signed release member against the pinned IPA.
+pin = '502e2fcd1b88dcf7de3e4f794cb834577db961b4089777bc7bbc30d2fe824179'
 for name in [library.parent / 'NOTICE.txt', folder / 'README.md', ROOT / 'build/madeira-d3d12/fetch-converter.sh']:
+    if name == folder / 'README.md' and not name.exists() and not (ROOT / 'docs/CHATGPT-HANDOFF.md').exists():
+        continue  # Markdown omitted from the public export.
     contents = name.read_text()
     assert pin in contents and version in contents, name
 assert not list((ROOT / 'app/Madeira').glob('**/*.pkg'))

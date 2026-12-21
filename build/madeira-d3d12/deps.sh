@@ -48,8 +48,16 @@ _msc_resolve() {
 
     [[ -f "$ios_lib" ]] || { _msc_fail "missing $ios_lib"; return 1; }
     have="$(shasum -a 256 "$ios_lib" | cut -d' ' -f1)"
-    [[ "$have" == "$ios_lib_sha" ]] ||
-        { _msc_fail "$ios_lib hash mismatch (expected $ios_lib_sha, found $have)"; return 1; }
+    if [[ "$have" != "$ios_lib_sha" ]]; then
+        # The public export excludes the proprietary library. An official
+        # release's code-signed copy is accepted only through its independently
+        # pinned complete IPA, never a caller-supplied hash. Package builds
+        # still require the exact original library.
+        if [[ -f "$pkg" || -n "${MADEIRA_MSC_PACKAGE:-}" || -z "${BCD_MSC_RELEASE_IPA:-}" ]] ||
+            ! python3 "$REPO_ROOT/tools/stage-public-msc.py" "$BCD_MSC_RELEASE_IPA" --verify-staged; then
+            _msc_fail "$ios_lib hash mismatch (expected $ios_lib_sha, found $have)"; return 1
+        fi
+    fi
     MSC_LIB_IOS="$ios_lib"
 
     MSC_HAVE_PKG=0 MSC_ROOT="" MSC_PAYLOAD="" MSC_LIB_MACOS=""
