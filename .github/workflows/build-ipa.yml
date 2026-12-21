@@ -123,21 +123,38 @@ jobs:
       # Public BCD's source export omits the proprietary iOS shader converter.
       # Validate its official release archive and actual iOS API before any
       # expensive compilation. Never commit or cache the standalone dylib.
-      - name: Stage and validate official iOS shader converter
+      - name: Stage and validate pinned iOS shader converter
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 tests/host/check-stage-public-msc.py
           if [ ! -f app/Madeira/d3d12/libmetalirconverter.dylib ]; then
             release_ipa="$RUNNER_TEMP/BCD-upstream-v0.1.1023.ipa"
-            python3 tools/stage-public-msc.py "$release_ipa" --download
+            if ! python3 tools/stage-public-msc.py "$release_ipa" --download; then
+              echo "::warning::Original release unavailable or invalid; using exact verified 1031 build artifact"
+              prior_zip="$RUNNER_TEMP/BCD-1031-artifact.zip"
+              # Download only the pinned successful run's immutable artifact.
+              # Authorization is scoped to this step; curl does not forward
+              # the API Authorization header to another redirect host.
+              curl --fail --location --retry 3 --silent --show-error \
+                --proto '=https' --proto-redir '=https' \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                -o "$prior_zip" \
+                "https://api.github.com/repos/noggle040/bcd-games/actions/artifacts/17421481529/zip"
+              release_ipa="$RUNNER_TEMP/BCD-verified-1031.ipa"
+              python3 tools/stage-public-msc.py "$release_ipa" --recover-1031 "$prior_zip"
+              rm -f "$prior_zip"
+            fi
             export BCD_MSC_RELEASE_IPA="$release_ipa"
             echo "BCD_MSC_RELEASE_IPA=$release_ipa" >> "$GITHUB_ENV"
           fi
           python3 tests/host/check-msc-ios.py
 
       # Reuse only the unchanged native DXC from the authenticated official
-      # v0.1.1023 release (same native_dxc.py, source pin and port patch).
+      # v0.1.1023 release or the exact verified 1031 artifact.
       # A missing, wrong-architecture or invalid release member triggers the
       # normal source build, never an unverified or x64 substitute.
       - name: Prefer verified upstream native DirectX Shader Compiler
