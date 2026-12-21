@@ -53,6 +53,17 @@ class ReleaseDXCTest(unittest.TestCase):
         with patch.object(mod, "IPA_SHA256", mod.digest(self.archive)), self.assertRaises(ValueError):
             mod.release_dxc(self.archive)
 
+    def test_prior_recovery_pin(self):
+        import hashlib
+        self.fixture([member])
+        with patch.object(mod, "PRIOR_IPA_SHA256", mod.digest(self.archive)), \
+             patch.object(mod, "PRIOR_DXC_SHA256", hashlib.sha256(sample).hexdigest()), \
+             patch.object(mod, "verify_native"):
+            mod.stage(self.archive, self.target)
+            mod.stage(self.archive, self.target, True)
+            with patch.object(mod, "PRIOR_DXC_SHA256", "0" * 64), self.assertRaises(ValueError):
+                mod.release_dxc(self.archive)
+
     def test_symlink(self):
         link = zipfile.ZipInfo(member)
         link.create_system = 3
