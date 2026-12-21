@@ -13,14 +13,18 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = runpy.run_path(str(ROOT / "tools/stage-public-msc.py"))
 IPA_SHA256 = RELEASE["RELEASE_SHA256"]
+PRIOR_IPA_SHA256 = RELEASE["PRIOR_IPA_SHA256"]
+PRIOR_DXC_SHA256 = "4c463c69f8a72d9b62edd23af8f225786e6e6e59b0652a9302477bda2f114914"
 digest = RELEASE["digest"]
 MEMBER = re.compile(r"Payload/[^/]+\.app/arm64ec-windows/dxcompiler-optin\.dll")
 TARGET = ROOT / "app/Madeira/arm64ec-windows/dxcompiler-optin.dll"
 
 
 def release_dxc(archive):
-    if digest(archive) != IPA_SHA256:
-        raise ValueError("Official IPA hash mismatch")
+    actual = digest(archive)
+    prior = actual == PRIOR_IPA_SHA256
+    if actual != IPA_SHA256 and not prior:
+        raise ValueError("Unrecognized IPA hash")
     with zipfile.ZipFile(archive) as z:
         entries = [info for info in z.infolist() if MEMBER.fullmatch(info.filename)]
         if len(entries) != 1:
@@ -30,7 +34,10 @@ def release_dxc(archive):
             raise ValueError("DXC archive member is not a regular file")
         if not 15 * 1024**2 <= info.file_size <= 40 * 1024**2:
             raise ValueError("Unexpected DXC member size")
-        return z.read(info)
+        data = z.read(info)
+        if prior and hashlib.sha256(data).hexdigest() != PRIOR_DXC_SHA256:
+            raise ValueError("Prior build DXC member hash mismatch")
+        return data
 
 
 def verify_native(path):
@@ -65,7 +72,7 @@ def stage(archive, target, verify=False):
                 temp.replace(target)
             finally:
                 temp.unlink(missing_ok=True)
-    print(f"Verified original BCD v0.1.1023 native DXC SHA-256: {expected}")
+    print(f"Verified pinned native DXC SHA-256: {expected}")
 
 
 def main():
