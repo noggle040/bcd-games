@@ -1,0 +1,38 @@
+name: Diagnose native touch build 1029 packaging
+on:
+  push:
+    branches: [native-windows-touch]
+    paths: ['.github/workflows/diagnose-build-1029.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  extract:
+    if: github.repository == 'noggle040/bcd-games' && github.ref == 'refs/heads/native-windows-touch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Extract original failed Wine staging log
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run view 50735589722 --job 156559042842 --log > "$RUNNER_TEMP/bcd-1029-job.log"
+          awk -F '\t' '$2 == "Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS"' "$RUNNER_TEMP/bcd-1029-job.log" > "$RUNNER_TEMP/wine12-stage-failure.log"
+          if [ ! -s "$RUNNER_TEMP/wine12-stage-failure.log" ]; then
+            echo 'Exact step headings not found; extracting last 100 lines of the failed steps.'
+            gh run view 50735589722 --job 156559042842 --log-failed | tail -100 > "$RUNNER_TEMP/wine12-stage-failure.log"
+          fi
+          test -s "$RUNNER_TEMP/wine12-stage-failure.log"
+          tail -100 "$RUNNER_TEMP/wine12-stage-failure.log"
+      - name: Upload only the failed staging log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wine12-stage-failure-1029
+          path: ${{ runner.temp }}/wine12-stage-failure.log
+          if-no-files-found: error
+          retention-days: 3
